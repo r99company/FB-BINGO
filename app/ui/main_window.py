@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QSizePolicy, QVBoxLayout, QWidget, QMenu,
+    QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget, QMenu,
 )
 
 from app.bingo import BingoGame
@@ -17,6 +17,7 @@ from app.ui.generator_window import GeneratorWidget
 from app.ui.live_prizes_window import LivePrizesWindow
 from app.ui.prize_setup_dialog import PrizeSetupDialog
 from app.ui.public_display import format_ball_count
+from app.ui.theme import OPERATOR_STYLESHEET
 from app.verification import CardVerifier, LivePrizeTracker
 
 PROFESSIONAL_QSS = """
@@ -104,8 +105,8 @@ class BingoMainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("FB-BINGO — Sala de Juego")
-        self.resize(1600, 900)
-        self.setMinimumSize(1200, 760)
+        self.resize(1280, 720)
+        self.setMinimumSize(1024, 640)
         self.game = BingoGame()
         self._finalized = False
         self.active_prizes = {"line": True, "double_line": True, "missing_one": True, "bingo": True, "second_bingo": False, "line_amount": 10.0, "double_line_amount": 20.0, "missing_one_amount": 50.0, "bingo_amount": 150.0, "second_bingo_amount": 150.0}
@@ -120,11 +121,26 @@ class BingoMainWindow(QMainWindow):
         QTimer.singleShot(0, self.configure_prizes)
 
     def _build_ui(self) -> None:
-        root = QWidget(objectName="Root"); self.setCentralWidget(root); root.setStyleSheet(PROFESSIONAL_QSS)
-        outer = QVBoxLayout(root); outer.setContentsMargins(10, 8, 10, 10); outer.setSpacing(8)
+        root = QWidget(objectName="Root")
+        self.setCentralWidget(root)
+        root.setStyleSheet(OPERATOR_STYLESHEET)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(10)
 
-        header = QFrame(objectName="TopBar"); hr = QHBoxLayout(header); hr.setContentsMargins(12, 7, 12, 7); hr.setSpacing(6)
-        brand_box = QVBoxLayout(); brand_box.setSpacing(1); brand_line = QHBoxLayout(); brand_line.setSpacing(5); b1 = QLabel("FB-"); b1.setObjectName("Brand"); b2 = QLabel("BINGO"); b2.setObjectName("BrandAccent"); brand_line.addWidget(b1); brand_line.addWidget(b2); badge = QLabel("FB\nBINGO"); badge.setObjectName("LogoBadge"); badge.setAlignment(Qt.AlignmentFlag.AlignCenter); brand_line.addWidget(badge); brand_box.addLayout(brand_line); tagline = QLabel("SISTEMA PROFESIONAL · BINGO DE 90 BOLAS"); tagline.setObjectName("Tagline"); brand_box.addWidget(tagline); hr.addLayout(brand_box, 3)
+        header = QFrame(objectName="TopBar")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(14, 8, 14, 8)
+        header_layout.setSpacing(8)
+        hr = QHBoxLayout()
+        hr.setSpacing(8)
+        brand = QLabel("F&B Bingo", objectName="Brand")
+        hr.addWidget(brand)
+        hr.addStretch()
+        header_layout.addLayout(hr)
+        game_info = QHBoxLayout()
+        game_info.setSpacing(8)
+        header_layout.addLayout(game_info)
 
         def add_menu(title: str, entries: list[tuple[str, object]], object_name: str = "Nav") -> QPushButton:
             button = QPushButton(title + " ▾"); button.setObjectName(object_name); menu = QMenu(button)
@@ -139,8 +155,8 @@ class BingoMainWindow(QMainWindow):
         hr.addWidget(controls); hr.addWidget(cards); hr.addWidget(verify); hr.addWidget(help_menu)
         self.header_values = []
         for title, value, pink in (("JUEGO ACTUAL", "PARTIDA RÁPIDA", False), ("ESTADO DEL JUEGO", "EN ESPERA", False), ("SERIE ACTUAL", "—", True)):
-            card = QFrame(objectName="HeaderCard"); lay = QVBoxLayout(card); lay.setContentsMargins(7, 4, 7, 4); small = QLabel(title); small.setObjectName("HeaderSmall"); val = QLabel(value); val.setObjectName("HeaderValuePink" if pink else "HeaderValue"); val.setAlignment(Qt.AlignmentFlag.AlignCenter); lay.addWidget(small); lay.addWidget(val); hr.addWidget(card); self.header_values.append(val)
-        clock = QLabel("—"); clock.setObjectName("ClockLabel"); clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); hr.addWidget(clock); self.header_values.append(clock)
+            card = QFrame(objectName="HeaderCard"); lay = QVBoxLayout(card); lay.setContentsMargins(7, 4, 7, 4); small = QLabel(title); small.setObjectName("HeaderSmall"); val = QLabel(value); val.setObjectName("HeaderValuePink" if pink else "HeaderValue"); val.setAlignment(Qt.AlignmentFlag.AlignCenter); lay.addWidget(small); lay.addWidget(val); game_info.addWidget(card, 1); self.header_values.append(val)
+        clock = QLabel("—"); clock.setObjectName("ClockLabel"); clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); game_info.addWidget(clock); self.header_values.append(clock)
         outer.addWidget(header)
 
         outer.addLayout(self._build_center(), 1)
@@ -169,32 +185,101 @@ class BingoMainWindow(QMainWindow):
         else: self.showFullScreen()
 
     def _build_center(self) -> QVBoxLayout:
-        content = QVBoxLayout(); content.setSpacing(5)
-        center = QHBoxLayout(); center.setSpacing(8)
+        content = QVBoxLayout()
+        center = QHBoxLayout()
+        center.setSpacing(10)
 
-        board_panel = QFrame(objectName="Panel"); bl = QVBoxLayout(board_panel); bl.setContentsMargins(10, 8, 10, 8); bl.setSpacing(5)
-        title_row = QHBoxLayout(); bt = QLabel("TABLERO DE BINGO · 90 BOLAS"); bt.setObjectName("SectionTitle"); title_row.addWidget(bt); title_row.addStretch(); self.series_label = QLabel("SERIE —  ·  CARTÓN — / 6"); self.series_label.setObjectName("HeaderSmall"); title_row.addWidget(self.series_label); bl.addLayout(title_row)
-        grid = QGridLayout(); grid.setContentsMargins(3, 3, 3, 3); grid.setHorizontalSpacing(7); grid.setVerticalSpacing(7)
+        board_panel = QFrame(objectName="Panel")
+        board_layout = QVBoxLayout(board_panel)
+        board_layout.setContentsMargins(14, 12, 14, 14)
+        board_layout.setSpacing(8)
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("Tablero de 90 bolas", objectName="SectionTitle"))
+        title_row.addStretch()
+        self.series_label = QLabel("SERIE —  ·  CARTÓN — / 6", objectName="HeaderSmall")
+        title_row.addWidget(self.series_label)
+        board_layout.addLayout(title_row)
+        grid = QGridLayout()
+        grid.setSpacing(5)
         for number in range(1, 91):
-            btn = QPushButton(str(number)); btn.setObjectName("Ball"); btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding); btn.clicked.connect(lambda checked=False, n=number: self.call_number(n)); self._buttons[number] = btn; grid.addWidget(btn, (number - 1) // 10, (number - 1) % 10)
-        bl.addLayout(grid, 1); center.addWidget(board_panel, 1)
+            button = QPushButton(str(number), objectName="Ball")
+            button.setAccessibleName(f"Cantar bola {number}")
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            button.clicked.connect(lambda checked=False, value=number: self.call_number(value))
+            self._buttons[number] = button
+            grid.addWidget(button, (number - 1) // 10, (number - 1) % 10)
+        board_layout.addLayout(grid, 1)
+        center.addWidget(board_panel, 1)
 
-        current = QFrame(objectName="Panel"); current.setFixedWidth(365); cl = QVBoxLayout(current); cl.setContentsMargins(10, 10, 10, 10); cl.setSpacing(7)
-        cap = QLabel("NÚMERO ACTUAL"); cap.setObjectName("CurrentCaption"); cap.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(cap)
-        self.current_label = QLabel("—"); self.current_label.setObjectName("CurrentBall"); self.current_label.setProperty("empty", True); self.current_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.current_label.setFixedSize(255, 255); cl.addWidget(self.current_label, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.call_state = QLabel("¡LISTO PARA JUGAR!"); self.call_state.setObjectName("CallState"); self.call_state.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(self.call_state)
-        cap = QLabel("ÚLTIMAS 5 BOLAS"); cap.setObjectName("CurrentCaption"); cap.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(cap)
-        history_row = QHBoxLayout(); history_row.setSpacing(5); self.history_balls = []
+        current = QFrame(objectName="Panel")
+        current.setFixedWidth(292)
+        controls = QVBoxLayout(current)
+        controls.setContentsMargins(14, 12, 14, 12)
+        controls.setSpacing(8)
+        controls.addWidget(QLabel("Bola actual", objectName="SectionTitle"))
+        self.current_label = QLabel("—", objectName="CurrentBall")
+        self.current_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.current_label.setFixedSize(156, 156)
+        controls.addWidget(self.current_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.call_state = QLabel(objectName="CallState")
+        self.call_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        controls.addWidget(self.call_state)
+
+        controls.addWidget(QLabel("Últimas 5 bolas", objectName="CurrentCaption"))
+        history_row = QHBoxLayout()
+        self.history_balls = []
         for index in range(5):
-            ball = QLabel("—"); ball.setObjectName("HistoryBall"); ball.setProperty("history_index", index); ball.setProperty("tone", "pink" if index % 2 == 0 else "blue"); ball.setAlignment(Qt.AlignmentFlag.AlignCenter); history_row.addWidget(ball, 1); self.history_balls.append(ball)
-        cl.addLayout(history_row)
-        cap = QLabel("DIGITA EL NÚMERO"); cap.setObjectName("CurrentCaption"); cap.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(cap)
-        self.ball_input = QLineEdit(); self.ball_input.setObjectName("BallInput"); self.ball_input.setPlaceholderText("1 – 90"); self.ball_input.setMaxLength(2); self.ball_input.setAlignment(Qt.AlignmentFlag.AlignCenter); self.ball_input.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly); self.ball_input.returnPressed.connect(self.enter_ball); cl.addWidget(self.ball_input)
-        self.ball_message = QLabel("LISTO · ESPERANDO BOLA FÍSICA"); self.ball_message.setObjectName("Muted"); self.ball_message.setAlignment(Qt.AlignmentFlag.AlignCenter); self.ball_message.setWordWrap(True); cl.addWidget(self.ball_message)
-        cap = QLabel("BOLAS JUGADAS"); cap.setObjectName("CurrentCaption"); cap.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(cap)
-        self.count_label = QLabel("0 / 90"); self.count_label.setObjectName("Called"); self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter); cl.addWidget(self.count_label)
-        cl.addStretch(1); center.addWidget(current); content.addLayout(center, 1)
-        self.pause_button = QPushButton(); self.pause_button.setVisible(False); self.pause_button.clicked.connect(self.toggle_pause)
+            ball = QLabel("—", objectName="HistoryBall")
+            ball.setProperty("history_index", index)
+            ball.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ball.setFixedSize(34, 34)
+            history_row.addWidget(ball)
+            self.history_balls.append(ball)
+        history_row.addStretch()
+        controls.addLayout(history_row)
+
+        controls.addWidget(QLabel("Registrar bola física", objectName="CurrentCaption"))
+        entry = QHBoxLayout()
+        self.ball_input = QLineEdit(objectName="BallInput")
+        self.ball_input.setAccessibleName("Número de la bola física")
+        self.ball_input.setPlaceholderText("1 – 90")
+        self.ball_input.setMaxLength(2)
+        self.ball_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ball_input.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
+        self.ball_input.returnPressed.connect(lambda: self.enter_ball())
+        entry.addWidget(self.ball_input, 1)
+        register = QPushButton("Registrar ↵", objectName="RegisterBall")
+        register.clicked.connect(lambda: self.enter_ball())
+        entry.addWidget(register)
+        controls.addLayout(entry)
+        self.ball_message = QLabel("LISTO · ESPERANDO BOLA FÍSICA", objectName="Muted")
+        self.ball_message.setWordWrap(True)
+        self.ball_message.setMinimumHeight(32)
+        controls.addWidget(self.ball_message)
+
+        actions = QHBoxLayout()
+        self.pause_button = QPushButton("Pausar · F2")
+        self.pause_button.clicked.connect(lambda: self.toggle_pause())
+        actions.addWidget(self.pause_button)
+        undo = QPushButton("Deshacer · F3")
+        undo.clicked.connect(lambda: self.undo_number())
+        actions.addWidget(undo)
+        controls.addLayout(actions)
+        controls.addStretch()
+        progress_row = QHBoxLayout()
+        progress_row.addWidget(QLabel("Bolas jugadas", objectName="CurrentCaption"))
+        progress_row.addStretch()
+        self.count_label = QLabel("0 / 90", objectName="Called")
+        progress_row.addWidget(self.count_label)
+        controls.addLayout(progress_row)
+        self.ball_progress = QProgressBar()
+        self.ball_progress.setRange(0, 90)
+        self.ball_progress.setTextVisible(False)
+        self.ball_progress.setAccessibleName("Bolas jugadas")
+        controls.addWidget(self.ball_progress)
+
+        center.addWidget(current)
+        content.addLayout(center, 1)
         return content
 
     def enter_ball(self) -> bool:
@@ -303,8 +388,11 @@ class BingoMainWindow(QMainWindow):
     def _sync_ui(self) -> None:
         state = self.game.state; current = state.current_number; count = len(state.drawn_numbers)
         self.current_label.setText("—" if current is None else str(current)); self.current_label.setProperty("empty", current is None); self.current_label.style().unpolish(self.current_label); self.current_label.style().polish(self.current_label); self.current_label.update(); self.call_state.setText("¡CANTADO!" if current is not None else "¡LISTO PARA JUGAR!"); self.count_label.setText(format_ball_count(count)); self.header_values[1].setText("FINALIZADA" if getattr(self, "_finalized", False) else ("PAUSADO" if state.paused else ("EN JUEGO" if count else "EN ESPERA"))); self.header_values[3].setText(datetime.now().strftime("%d/%m/%Y  %H:%M"))
-        recent = list(state.last_five[::-1])
-        for index, ball in enumerate(self.history_balls): ball.setText(str(recent[index]) if index < len(recent) else "—"); ball.setProperty("tone", "pink" if index % 2 == 0 else "blue"); ball.style().unpolish(ball); ball.style().polish(ball); ball.update()
+        self.ball_progress.setValue(count)
+        self.pause_button.setText("Reanudar · F2" if state.paused else "Pausar · F2")
+        recent = state.last_five[::-1]
+        for index, ball in enumerate(self.history_balls):
+            ball.setText(str(recent[index]) if index < len(recent) else "—")
         for number, button in self._buttons.items(): button.setProperty("called", number in state.drawn_numbers); button.setProperty("current", number == current); button.style().unpolish(button); button.style().polish(button); button.update()
         self.live_prize_tracker.update(state.drawn_numbers)
         if self.live_prizes_window is not None and self.live_prizes_window.isVisible(): self.live_prizes_window.refresh(state.drawn_numbers)

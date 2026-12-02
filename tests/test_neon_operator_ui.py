@@ -16,7 +16,7 @@ def test_operator_window_has_approved_layout_and_90_ball_board():
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow(); window.show(); app.processEvents()
     assert window.windowTitle() == "FB-BINGO — Sala de Juego"
-    assert window.minimumSize().width() == 1200
+    assert window.minimumSize().width() == 1024
     assert len(window._buttons) == 90
     assert window.current_label.objectName() == "CurrentBall"
     assert window.count_label.text() == "0 / 90"

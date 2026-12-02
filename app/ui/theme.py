@@ -35,3 +35,68 @@ QTabBar::tab:selected { background: #6C4DFF; color: white; }
 
 def apply_theme(app: QApplication) -> None:
     app.setStyleSheet(APP_STYLESHEET)
+
+
+OPERATOR_STYLESHEET = """
+#Root { background: #101725; }
+#Root QLabel, #Root QPushButton, #Root QLineEdit, #Root QComboBox {
+    color: #f1f5fc; font-family: "Segoe UI"; font-size: 14px;
+}
+#Root QFrame#Panel, #Root QFrame#TopBar {
+    background: #192333; border: 1px solid #303e52; border-radius: 14px;
+}
+#Root QFrame#HeaderCard { background: #151e2d; border-radius: 8px; }
+#Root QLabel#Brand { color: #f1f5fc; font-size: 28px; font-weight: 750; }
+#Root QLabel#BrandAccent { color: #a6e6fc; font-size: 28px; font-weight: 750; }
+#Root QLabel#SectionTitle { font-size: 20px; font-weight: 700; }
+#Root QLabel#HeaderSmall, #Root QLabel#CurrentCaption, #Root QLabel#Muted,
+#Root QLabel#ClockLabel { color: #b5c5d9; font-size: 12px; }
+#Root QLabel#HeaderValue, #Root QLabel#HeaderValuePink,
+#Root QLabel#CallState, #Root QLabel#Called { font-weight: 700; }
+#Root QLabel#CallState { color: #a6e6fc; }
+#Root QLabel#CurrentBall {
+    background: #a6e6fc; color: #142333; border: 4px solid #d9f6ff;
+    border-radius: 78px; font-size: 84px; font-weight: 800;
+}
+#Root QLabel#CurrentBall[empty="true"] {
+    background: #202e41; color: #b5c5d9; border-color: #465a73;
+}
+#Root QLabel#HistoryBall {
+    background: #263449; border: 1px solid #43546a; border-radius: 17px;
+    font-weight: 700;
+}
+#Root QPushButton, #Root QComboBox, #Root QLineEdit {
+    background: #243246; border: 1px solid #445570; border-radius: 8px;
+    padding: 7px 12px; min-height: 20px;
+}
+#Root QPushButton:hover { background: #334761; border-color: #a6e6fc; }
+#Root QPushButton:focus, #Root QLineEdit:focus, #Root QComboBox:focus {
+    border: 2px solid #f5b8d3;
+}
+#Root QPushButton#VerifyNav, #Root QPushButton#RegisterBall {
+    background: #a6e6fc; color: #142333; border-color: #a6e6fc; font-weight: 700;
+}
+#Root QPushButton#VerifyNav:hover, #Root QPushButton#RegisterBall:hover {
+    background: #d9f6ff;
+}
+#Root QPushButton#VerifyNav:focus, #Root QPushButton#RegisterBall:focus {
+    border: 2px solid #9e3867;
+}
+#Root QPushButton#Ball {
+    background: #202d40; color: #e8f0fc; border-color: #3b4c64; border-radius: 7px;
+    padding: 0; min-width: 32px; min-height: 28px; font-size: 17px; font-weight: 650;
+}
+#Root QPushButton#Ball:hover { background: #334761; border-color: #a6e6fc; }
+#Root QPushButton#Ball[called="true"] { background: #36546b; color: #d9f6ff; }
+#Root QPushButton#Ball[current="true"] {
+    background: #a6e6fc; color: #142333; border: 2px solid #e3f8ff; font-weight: 800;
+}
+#Root QLineEdit#BallInput { font-size: 21px; font-weight: 700; padding: 4px 8px; }
+#Root QProgressBar {
+    background: #101725; border: none; border-radius: 3px; max-height: 6px;
+}
+#Root QProgressBar::chunk { background: #a6e6fc; border-radius: 3px; }
+QMenu { background: #192333; color: #f1f5fc; border: 1px solid #445570; padding: 5px; }
+QMenu::item { padding: 7px 14px; }
+QMenu::item:selected { background: #36546b; }
+"""
