@@ -134,12 +134,7 @@ class SeriesGenerator:
                 sum(mask[c] for mask in group for c in range(6, 9)),
             )
             score -= (max(zones) - min(zones)) * 2
-            for signature in group:
-                run = longest = 0
-                for occupied in signature:
-                    run = run + 1 if occupied else 0
-                    longest = max(longest, run)
-                score -= max(0, longest - 2) * 10
+            # No penalizar bloques contiguos: son parte de la variedad natural.
         if column_counts is not None:
             column_signatures = [cls._column_signature(counts) for counts in column_counts]
             # La variedad de columnas es una preferencia visual fuerte pero
