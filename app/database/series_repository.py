@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -57,6 +58,11 @@ class SQLiteSeriesRepository:
             if number < 1:
                 raise KeyError(f"Número de cartón inválido: {value}")
             return number
+        if re.fullmatch(r"[0-9]{1,3}([., ])[0-9]{3}(?:\\1[0-9]{3})*", value):
+            number = int(re.sub(r"[., ]", "", value))
+            if number > 0:
+                return number
+            raise KeyError(f"Número de cartón inválido: {value}")
         suffix = value[-6:]
         if suffix.isdigit():
             return int(suffix)
