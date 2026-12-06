@@ -21,6 +21,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install . 'pytest<9'
+      - name: Run card generator tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -u -m pytest tests/test_cards_generator.py -vv --durations=20 -o faulthandler_timeout=60
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
