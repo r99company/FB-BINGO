@@ -10,6 +10,8 @@ from app.ui.main import BingoMainWindow, _f4_action
 
 
 def test_f4_new_game_can_be_cancelled_without_erasing_state(monkeypatch):
+    # The queued startup prize dialog must not block this F4-only test.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
     window.draw_number()
@@ -28,6 +30,8 @@ def test_f4_new_game_can_be_cancelled_without_erasing_state(monkeypatch):
 
 
 def test_help_menu_f4_uses_same_confirmation_guard(monkeypatch):
+    # The queued startup prize dialog must not block this F4-only test.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
     window.draw_number()
