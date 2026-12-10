@@ -12,7 +12,12 @@ from app.production import ProductionService
 from app.ui.generator_window import GeneratorWidget
 
 
-def test_generator_exposes_model_a_and_model_b(tmp_path):
+def test_generator_exposes_model_a_and_model_b(tmp_path, monkeypatch):
+    # A queued main-window prize dialog can be delivered by processEvents.
+    # Keep this selector test independent of modal dialogs from earlier tests.
+    from PySide6.QtWidgets import QMessageBox, QDialog
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
     app = QApplication.instance() or QApplication([])
     repository = SQLiteSeriesRepository(tmp_path / "bingo.sqlite3")
     widget = GeneratorWidget(repository)

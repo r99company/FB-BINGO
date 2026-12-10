@@ -7,6 +7,15 @@ from PySide6.QtWidgets import QApplication
 from app.ui.main_window import BingoMainWindow
 from app.ui.main import BingoMainWindow as OperationalBingoMainWindow
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _skip_prize_dialog(monkeypatch):
+    # Manual input and game reset tests do not exercise the modal prize editor.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
+    monkeypatch.setattr(OperationalBingoMainWindow, "configure_prizes", lambda self: True)
+
 
 def test_manual_ball_input_registers_and_marks_board():
     app = QApplication.instance() or QApplication([])
