@@ -99,6 +99,7 @@ class DistributionModel:
         return longest
 
     @classmethod
+    @lru_cache(maxsize=8192)
     def _triple_score(cls, triple: tuple[int, int, int]) -> int:
         score = sum(cls._transitions(mask) for mask in triple) * 8
         score -= sum(max(0, cls._longest_run(mask) - 2) * 18 for mask in triple)
