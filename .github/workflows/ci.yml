@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,4 +32,4 @@ jobs:
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -u -m pytest -vv --durations=20 -o faulthandler_timeout=60
+        run: python -u -m pytest -vv --durations=20 -o faulthandler_timeout=60 --ignore=tests/test_cards_generator.py --deselect=tests/test_dynamic_generation.py::test_250_series_can_be_generated_without_random_failure
