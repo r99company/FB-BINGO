@@ -11,7 +11,9 @@ from app.ui.main_window import BingoMainWindow
 from app.ui.verification_window import VerificationWindow
 
 
-def test_operator_screen_has_board_left_and_clean_input_only():
+def test_operator_screen_has_board_left_and_clean_input_only(monkeypatch):
+    # These layout tests do not exercise the startup prize dialog.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
 
@@ -25,7 +27,9 @@ def test_operator_screen_has_board_left_and_clean_input_only():
     app.processEvents()
 
 
-def test_operator_screen_uses_circular_recent_ball_indicators():
+def test_operator_screen_uses_circular_recent_ball_indicators(monkeypatch):
+    # These layout tests do not exercise the startup prize dialog.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
     history_balls = getattr(window, "history_balls")
@@ -38,7 +42,9 @@ def test_operator_screen_uses_circular_recent_ball_indicators():
     app.processEvents()
 
 
-def test_help_menu_documents_ctrl5_verifier_shortcut():
+def test_help_menu_documents_ctrl5_verifier_shortcut(monkeypatch):
+    # These layout tests do not exercise the startup prize dialog.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
     menu_buttons = [button for button in window.findChildren(QPushButton) if button.text().startswith("AYUDA")]

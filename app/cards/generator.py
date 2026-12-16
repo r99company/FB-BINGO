@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import itertools
+from functools import lru_cache
 import random
 from typing import Sequence
 
@@ -10,6 +11,15 @@ from .card import BingoCard, CardModel, COLUMNS, ROWS, NUMBERS_PER_CARD
 from .distribution import CARDS_PER_SERIES, DistributionModel
 
 MAX_SERIAL = 30_000
+
+
+@lru_cache(maxsize=32)
+def _allocation_templates(max_extra: int, extra: int) -> tuple[tuple[int, ...], ...]:
+    return tuple(
+        allocation
+        for allocation in itertools.product(range(max_extra + 1), repeat=CARDS_PER_SERIES)
+        if sum(allocation) == extra
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,13 +182,7 @@ class SeriesGenerator:
 
         def candidates(extra: int):
             if extra not in cache:
-                values = [
-                    allocation
-                    for allocation in itertools.product(
-                        range(max_per_column - min_per_column + 1), repeat=CARDS_PER_SERIES
-                    )
-                    if sum(allocation) == extra
-                ]
+                values = list(_allocation_templates(max_per_column - min_per_column, extra))
                 rng.shuffle(values)
                 cache[extra] = values
             return cache[extra]

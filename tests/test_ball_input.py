@@ -6,7 +6,14 @@ from PySide6.QtWidgets import QApplication
 from app.ui.main_window import BingoMainWindow
 
 
-def test_manual_ball_input_registers_and_marks_board():
+def _stub_startup_prize_dialog(monkeypatch) -> None:
+    # BingoMainWindow queues prize setup at construction. These tests only
+    # exercise ball entry; a later processEvents must not open that modal.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
+
+
+def test_manual_ball_input_registers_and_marks_board(monkeypatch):
+    _stub_startup_prize_dialog(monkeypatch)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
 
@@ -23,7 +30,8 @@ def test_manual_ball_input_registers_and_marks_board():
     app.quit()
 
 
-def test_manual_ball_input_rejects_duplicate_and_out_of_range():
+def test_manual_ball_input_rejects_duplicate_and_out_of_range(monkeypatch):
+    _stub_startup_prize_dialog(monkeypatch)
     app = QApplication.instance() or QApplication([])
     window = BingoMainWindow()
 

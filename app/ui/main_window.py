@@ -117,7 +117,7 @@ class BingoMainWindow(QMainWindow):
         self.live_prize_tracker = LivePrizeTracker(self.repository)
         self._build_ui()
         self._sync_ui()
-        QTimer.singleShot(0, self.configure_prizes)
+        # Startup prompts belong to the application entry point, not widget construction.
 
     def _build_ui(self) -> None:
         root = QWidget(objectName="Root"); self.setCentralWidget(root); root.setStyleSheet(PROFESSIONAL_QSS)
