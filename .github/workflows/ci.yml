@@ -33,3 +33,24 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -u -m pytest -vv --durations=20 -o faulthandler_timeout=60 --ignore=tests/test_cards_generator.py --deselect=tests/test_dynamic_generation.py::test_250_series_can_be_generated_without_random_failure
+
+  benchmark-15000:
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/quality-card-regression'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Linux Qt runtime
+        run: sudo apt-get update && sudo apt-get install -y libegl1
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install . 'pytest<9'
+      - name: Validate 15000 cards and report throughput
+        env:
+          QT_QPA_PLATFORM: offscreen
+          FB_BINGO_TEST_SERIES: '2500'
+        run: python -u -m pytest tests/test_dynamic_generation.py::test_250_series_can_be_generated_without_random_failure -vv -s --durations=20 -o faulthandler_timeout=0
