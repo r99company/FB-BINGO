@@ -1,3 +1,6 @@
+import os
+from time import perf_counter
+
 from app.cards import CardModel, SeriesGenerator
 
 
@@ -37,11 +40,14 @@ def test_each_series_avoids_near_duplicate_card_layouts():
 
 
 def test_250_series_can_be_generated_without_random_failure():
-    # Keep the existing 250-series workload while exercising both models.
+    # Default CI stays bounded; opt in to the full commercial batch.
+    series_count = int(os.environ.get("FB_BINGO_TEST_SERIES", "250"))
+    assert series_count >= 2 and series_count % 2 == 0
+    started = perf_counter()
     generators = {model: SeriesGenerator(seed=1004) for model in (CardModel.A, CardModel.B)}
     serials = set()
-    for series_number in range(1, 251):
-        model = CardModel.A if series_number <= 125 else CardModel.B
+    for series_number in range(1, series_count + 1):
+        model = CardModel.A if series_number <= series_count // 2 else CardModel.B
         series_id = f"{series_number:04d}"
         serial_start = (series_number - 1) * 6 + 1
         series = generators[model].generate(series_id, model, serial_start=serial_start)
@@ -60,4 +66,6 @@ def test_250_series_can_be_generated_without_random_failure():
             assert all(low <= count <= high for count in card.column_counts)
         for row in range(3):
             assert len({tuple(cell is not None for cell in card.grid[row]) for card in series.cards}) == 6
-    assert len(serials) == 1500
+    assert len(serials) == series_count * 6
+    elapsed = perf_counter() - started
+    print(f"Generated {len(serials)} cards in {elapsed:.2f}s ({len(serials) / elapsed:.2f} cards/s)")
