@@ -46,11 +46,16 @@ def test_250_series_can_be_generated_without_random_failure():
     started = perf_counter()
     generators = {model: SeriesGenerator(seed=1004) for model in (CardModel.A, CardModel.B)}
     serials = set()
+    generation_seconds = {model: 0.0 for model in generators}
+    validation_seconds = {model: 0.0 for model in generators}
     for series_number in range(1, series_count + 1):
         model = CardModel.A if series_number <= series_count // 2 else CardModel.B
         series_id = f"{series_number:04d}"
         serial_start = (series_number - 1) * 6 + 1
+        generation_started = perf_counter()
         series = generators[model].generate(series_id, model, serial_start=serial_start)
+        validation_started = perf_counter()
+        generation_seconds[model] += validation_started - generation_started
         assert len(series.cards) == 6
         assert sorted(n for card in series.cards for n in card.numbers) == list(range(1, 91))
         assert [card.serial for card in series.cards] == [
@@ -66,6 +71,9 @@ def test_250_series_can_be_generated_without_random_failure():
             assert all(low <= count <= high for count in card.column_counts)
         for row in range(3):
             assert len({tuple(cell is not None for cell in card.grid[row]) for card in series.cards}) == 6
+        validation_seconds[model] += perf_counter() - validation_started
     assert len(serials) == series_count * 6
     elapsed = perf_counter() - started
+    for model in generators:
+        print(f"Model {model.value}: generation={generation_seconds[model]:.2f}s, validation={validation_seconds[model]:.2f}s")
     print(f"Generated {len(serials)} cards in {elapsed:.2f}s ({len(serials) / elapsed:.2f} cards/s)")
