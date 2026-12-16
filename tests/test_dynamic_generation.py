@@ -37,12 +37,27 @@ def test_each_series_avoids_near_duplicate_card_layouts():
 
 
 def test_250_series_can_be_generated_without_random_failure():
-    generator = SeriesGenerator(seed=1004)
+    # Keep the existing 250-series workload while exercising both models.
+    generators = {model: SeriesGenerator(seed=1004) for model in (CardModel.A, CardModel.B)}
+    serials = set()
     for series_number in range(1, 251):
-        series = generator.generate(
-            f"{series_number:04d}",
-            CardModel.A,
-            serial_start=(series_number - 1) * 6 + 1,
-        )
+        model = CardModel.A if series_number <= 125 else CardModel.B
+        series_id = f"{series_number:04d}"
+        serial_start = (series_number - 1) * 6 + 1
+        series = generators[model].generate(series_id, model, serial_start=serial_start)
         assert len(series.cards) == 6
         assert sorted(n for card in series.cards for n in card.numbers) == list(range(1, 91))
+        assert [card.serial for card in series.cards] == [
+            f"{series_id}-{n:06d}" for n in range(serial_start, serial_start + 6)
+        ]
+        for card in series.cards:
+            assert card.model is model
+            assert len(card.numbers) == 15
+            assert card.serial not in serials
+            serials.add(card.serial)
+            assert all(sum(cell is not None for cell in row) == 5 for row in card.grid)
+            low, high = (1, 2) if model is CardModel.A else (0, 3)
+            assert all(low <= count <= high for count in card.column_counts)
+        for row in range(3):
+            assert len({tuple(cell is not None for cell in card.grid[row]) for card in series.cards}) == 6
+    assert len(serials) == 1500
