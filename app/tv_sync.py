@@ -85,6 +85,8 @@ class GameSyncServer:
             try:
                 data = conn.recv(65536).decode("utf-8").strip()
                 request = json.loads(data) if data else {}
+                if not isinstance(request, dict):
+                    raise ValueError("La solicitud debe ser un objeto JSON")
                 action = request.get("action")
                 if action is None and any(key in request for key in ("current", "history", "game")):
                     action = "publish"
