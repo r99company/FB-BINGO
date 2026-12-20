@@ -107,7 +107,12 @@ class GameSyncServer:
                 response = {"ok": False, "error": str(exc)}
             except OSError as exc:
                 response = {"ok": False, "error": str(exc)}
-            conn.sendall((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))
+            try:
+                conn.sendall((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))
+            except OSError:
+                # The peer may disconnect while a response is being prepared.
+                # A closed connection must not escape the worker thread.
+                return
 
     @staticmethod
     def _validate(state: Any) -> None:
