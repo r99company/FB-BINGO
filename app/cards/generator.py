@@ -120,7 +120,9 @@ class SeriesGenerator:
         pair_distances = []
         for left in range(len(full_masks)):
             for right in range(left + 1, len(full_masks)):
-                distance = cls._pair_distance(full_masks[left], full_masks[right])
+                row_distances = tuple(cls._hamming(signatures[left][row], signatures[right][row]) for row in range(ROWS))
+                distance = sum(row_distances)
+                score += sum(value * (7 if row == 1 else 5) for row, value in enumerate(row_distances))
                 pair_distances.append(distance)
                 score += distance * 14
                 if distance == 0:
@@ -132,11 +134,6 @@ class SeriesGenerator:
         if pair_distances:
             score += min(pair_distances) * 180
             score += sorted(pair_distances)[1] * 60
-        for row in range(ROWS):
-            weight = 7 if row == 1 else 5
-            for left in range(len(signatures)):
-                for right in range(left + 1, len(signatures)):
-                    score += cls._hamming(signatures[left][row], signatures[right][row]) * weight
         for group in signatures:
             zones = (
                 sum(mask[c] for mask in group for c in range(0, 3)),
