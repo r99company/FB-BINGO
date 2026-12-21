@@ -115,7 +115,7 @@ class SeriesGenerator:
     def _dynamic_layout_score(cls, grids, column_counts=None) -> int:
         score = 0
         signatures = [[cls._row_signature(grid, row) for row in range(ROWS)] for grid in grids]
-        full_masks = [cls._card_mask_signature(grid) for grid in grids]
+        full_masks = [tuple(group) for group in signatures]
         score += len(set(full_masks)) * 900
         pair_distances = []
         for left in range(len(full_masks)):
