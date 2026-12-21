@@ -157,21 +157,25 @@ class DistributionModel:
         if not possible(0, (4, 4, 4)):
             return None
 
+        @lru_cache(maxsize=None)
+        def viable_choices(position: int, remaining: tuple[int, int, int]) -> tuple[tuple[int, ...], ...]:
+            future = COLUMNS - position - 1
+            candidates = []
+            for empty_rows in choices[empty_counts[columns[position]]]:
+                if any(remaining[row] <= 0 for row in empty_rows):
+                    continue
+                nxt = list(remaining)
+                for row in empty_rows:
+                    nxt[row] -= 1
+                if all(0 <= value <= future for value in nxt) and possible(position + 1, tuple(nxt)):
+                    candidates.append(empty_rows)
+            return tuple(candidates)
+
         def build_once() -> tuple[int, int, int] | None:
             remaining = [4, 4, 4]
             masks = [0, 0, 0]
             for position, column in enumerate(columns):
-                future = COLUMNS - position - 1
-                empty_count = empty_counts[column]
-                candidates = []
-                for empty_rows in choices[empty_count]:
-                    if any(remaining[row] <= 0 for row in empty_rows):
-                        continue
-                    nxt = list(remaining)
-                    for row in empty_rows:
-                        nxt[row] -= 1
-                    if all(0 <= value <= future for value in nxt) and possible(position + 1, tuple(nxt)):
-                        candidates.append(empty_rows)
+                candidates = viable_choices(position, tuple(remaining))
                 if not candidates:
                     return None
                 empty_rows = rng.choice(candidates)
