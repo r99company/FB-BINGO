@@ -24,6 +24,7 @@ class GameSyncServer:
         }
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._worker_slots = threading.BoundedSemaphore(8)
         self._socket: socket.socket | None = None
         self._bound_socket: socket.socket | None = None
         self.port = self._requested_port
@@ -61,7 +62,15 @@ class GameSyncServer:
                     if self._stop.is_set():
                         break
                     continue
-                threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+                if not self._worker_slots.acquire(blocking=False):
+                    conn.close()
+                    continue
+                try:
+                    threading.Thread(target=self._handle_worker, args=(conn,), daemon=True).start()
+                except RuntimeError:
+                    conn.close()
+                    self._worker_slots.release()
+                    continue
         finally:
             self._socket = None
             try:
@@ -78,6 +87,12 @@ class GameSyncServer:
                 sock.close()
             except OSError:
                 pass
+
+    def _handle_worker(self, conn: socket.socket) -> None:
+        try:
+            self._handle(conn)
+        finally:
+            self._worker_slots.release()
 
     def _handle(self, conn: socket.socket) -> None:
         with conn:
