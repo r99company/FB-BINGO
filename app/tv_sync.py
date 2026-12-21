@@ -25,6 +25,8 @@ class GameSyncServer:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker_slots = threading.BoundedSemaphore(8)
+        self._workers_lock = threading.Lock()
+        self._workers: dict[threading.Thread, socket.socket] = {}
         self._socket: socket.socket | None = None
         self._bound_socket: socket.socket | None = None
         self.port = self._requested_port
@@ -65,12 +67,19 @@ class GameSyncServer:
                 if not self._worker_slots.acquire(blocking=False):
                     conn.close()
                     continue
-                try:
-                    threading.Thread(target=self._handle_worker, args=(conn,), daemon=True).start()
-                except RuntimeError:
-                    conn.close()
-                    self._worker_slots.release()
-                    continue
+                with self._workers_lock:
+                    if self._stop.is_set():
+                        conn.close()
+                        self._worker_slots.release()
+                        break
+                    worker = threading.Thread(target=self._handle_worker, args=(conn,), daemon=True)
+                    self._workers[worker] = conn
+                    try:
+                        worker.start()
+                    except RuntimeError:
+                        self._workers.pop(worker, None)
+                        conn.close()
+                        self._worker_slots.release()
         finally:
             self._socket = None
             try:
@@ -88,11 +97,26 @@ class GameSyncServer:
             except OSError:
                 pass
 
+        with self._workers_lock:
+            workers = list(self._workers.items())
+        for _, conn in workers:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 3.0
+        for worker, _ in workers:
+            if worker is not threading.current_thread():
+                worker.join(max(0.0, deadline - time.monotonic()))
+
     def _handle_worker(self, conn: socket.socket) -> None:
         try:
             self._handle(conn)
         finally:
-            self._worker_slots.release()
+            conn.close()
+            with self._workers_lock:
+                self._workers.pop(threading.current_thread(), None)
+                self._worker_slots.release()
 
     def _handle(self, conn: socket.socket) -> None:
         with conn:
