@@ -120,7 +120,7 @@ class SeriesGenerator:
         pair_distances = []
         for left in range(len(full_masks)):
             for right in range(left + 1, len(full_masks)):
-                row_distances = tuple(cls._hamming(signatures[left][row], signatures[right][row]) for row in range(ROWS))
+                row_distances = tuple(cls._cached_row_distance(signatures[left][row], signatures[right][row]) for row in range(ROWS))
                 distance = sum(row_distances)
                 score += sum(value * (7 if row == 1 else 5) for row, value in enumerate(row_distances))
                 pair_distances.append(distance)
@@ -164,6 +164,11 @@ class SeriesGenerator:
     @staticmethod
     def _hamming(a, b) -> int:
         return sum(x != y for x, y in zip(a, b))
+
+    @staticmethod
+    @lru_cache(maxsize=16384)
+    def _cached_row_distance(a: tuple[bool, ...], b: tuple[bool, ...]) -> int:
+        return SeriesGenerator._hamming(a, b)
 
     def _column_counts(self, model, distribution=None, rng=None):
         distribution = distribution or DistributionModel.for_model(model)
