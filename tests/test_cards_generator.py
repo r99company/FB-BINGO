@@ -148,3 +148,16 @@ def test_generation_variant_changes_candidate_but_keeps_series_identity() -> Non
     assert base.series_id == alternate.series_id == "SER-V"
     assert [card.serial for card in base.cards] == [card.serial for card in alternate.cards]
     assert _layout_signature(base.cards[0]) != _layout_signature(alternate.cards[0])
+
+
+@pytest.mark.parametrize("model", [CardModel.A, CardModel.B])
+@pytest.mark.parametrize("seed", [0, 17, 2026])
+def test_series_row_diversity_and_number_coverage(model, seed):
+    generator = SeriesGenerator(seed=seed)
+    for variant in range(3):
+        series = generator.generate(f"QUALITY-{seed}-{model.value}", model, variant=variant)
+        assert sorted(n for card in series.cards for n in card.numbers) == list(range(1, 91))
+        for row in range(3):
+            patterns = [tuple(n is not None for n in card.grid[row]) for card in series.cards]
+            assert all(sum(pattern) == 5 for pattern in patterns)
+            assert len(set(patterns)) == 6

@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
+
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton
 
 from app.cards import CardModel, SeriesGenerator
@@ -14,6 +16,13 @@ from app.ui.main_window import BingoMainWindow
 from app.ui.main_window import PROFESSIONAL_QSS
 from app.ui.theme import APP_STYLESHEET
 from app.ui.main import BingoMainWindow as OperationalBingoMainWindow, _f4_action
+
+
+@pytest.fixture(autouse=True)
+def _skip_startup_prize_dialog(monkeypatch):
+    # These tests exercise rendering and operator state, not the modal prize editor.
+    monkeypatch.setattr(BingoMainWindow, "configure_prizes", lambda self: True)
+    monkeypatch.setattr(OperationalBingoMainWindow, "configure_prizes", lambda self: True)
 
 
 def test_same_series_id_is_deterministic():

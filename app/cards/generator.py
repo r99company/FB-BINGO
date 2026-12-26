@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import itertools
+from functools import lru_cache
 import random
 from typing import Sequence
 
@@ -10,6 +11,15 @@ from .card import BingoCard, CardModel, COLUMNS, ROWS, NUMBERS_PER_CARD
 from .distribution import CARDS_PER_SERIES, DistributionModel
 
 MAX_SERIAL = 30_000
+
+
+@lru_cache(maxsize=32)
+def _allocation_templates(max_extra: int, extra: int) -> tuple[tuple[int, ...], ...]:
+    return tuple(
+        allocation
+        for allocation in itertools.product(range(max_extra + 1), repeat=CARDS_PER_SERIES)
+        if sum(allocation) == extra
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,12 +115,14 @@ class SeriesGenerator:
     def _dynamic_layout_score(cls, grids, column_counts=None) -> int:
         score = 0
         signatures = [[cls._row_signature(grid, row) for row in range(ROWS)] for grid in grids]
-        full_masks = [cls._card_mask_signature(grid) for grid in grids]
+        full_masks = [tuple(group) for group in signatures]
         score += len(set(full_masks)) * 900
         pair_distances = []
         for left in range(len(full_masks)):
             for right in range(left + 1, len(full_masks)):
-                distance = cls._pair_distance(full_masks[left], full_masks[right])
+                row_distances = tuple(cls._cached_row_distance(signatures[left][row], signatures[right][row]) for row in range(ROWS))
+                distance = sum(row_distances)
+                score += sum(value * (7 if row == 1 else 5) for row, value in enumerate(row_distances))
                 pair_distances.append(distance)
                 score += distance * 14
                 if distance == 0:
@@ -122,11 +134,6 @@ class SeriesGenerator:
         if pair_distances:
             score += min(pair_distances) * 180
             score += sorted(pair_distances)[1] * 60
-        for row in range(ROWS):
-            weight = 7 if row == 1 else 5
-            for left in range(len(signatures)):
-                for right in range(left + 1, len(signatures)):
-                    score += cls._hamming(signatures[left][row], signatures[right][row]) * weight
         for group in signatures:
             zones = (
                 sum(mask[c] for mask in group for c in range(0, 3)),
@@ -158,6 +165,11 @@ class SeriesGenerator:
     def _hamming(a, b) -> int:
         return sum(x != y for x, y in zip(a, b))
 
+    @staticmethod
+    @lru_cache(maxsize=16384)
+    def _cached_row_distance(a: tuple[bool, ...], b: tuple[bool, ...]) -> int:
+        return SeriesGenerator._hamming(a, b)
+
     def _column_counts(self, model, distribution=None, rng=None):
         distribution = distribution or DistributionModel.for_model(model)
         rng = rng or self._rng
@@ -172,13 +184,7 @@ class SeriesGenerator:
 
         def candidates(extra: int):
             if extra not in cache:
-                values = [
-                    allocation
-                    for allocation in itertools.product(
-                        range(max_per_column - min_per_column + 1), repeat=CARDS_PER_SERIES
-                    )
-                    if sum(allocation) == extra
-                ]
+                values = list(_allocation_templates(max_per_column - min_per_column, extra))
                 rng.shuffle(values)
                 cache[extra] = values
             return cache[extra]
