@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout,
@@ -16,11 +17,17 @@ from app.settings.paths import application_data_dir
 SECTIONS = ("General", "Colores", "Logo", "Numeración", "QR y Seguridad", "Texto inferior", "Tamaño", "Vista previa")
 
 
+@lru_cache(maxsize=32)
+def _provisional_series(model, series_id, start):
+    return SeriesGenerator().generate(series_id, model=model, serial_start=start)
+
+
 class DesignerWindow(QWidget):
     designChanged = Signal()
 
-    def __init__(self):
+    def __init__(self, repository=None):
         super().__init__()
+        self._series_lookup = repository.get if repository is not None else None
         self.setWindowTitle("FB-BINGO — Diseñador Profesional de Cartones")
         self.resize(1480, 900)
         self.setMinimumSize(1180, 760)
@@ -169,14 +176,32 @@ class DesignerWindow(QWidget):
         try:
             model = self._selected_card_model()
             preview_number = int(self._preview_card_number or 11534)
-            series = SeriesGenerator(seed=preview_number).generate("0001", model=model, serial_start=max(1, preview_number))
+            if not 1 <= preview_number <= 30_000:
+                raise ValueError("Número fuera de rango")
+            index = (preview_number - 1) // 6
+            series_id, start = f"{index + 1:04d}", index * 6 + 1
+            series = None
+            if self._series_lookup is not None:
+                try:
+                    candidate = self._series_lookup(series_id)
+                except KeyError:
+                    pass
+                else:
+                    expected = [f"{series_id}-{n:06d}" for n in range(start, start + 6)]
+                    if [c.serial for c in candidate.cards] == expected and all(c.model is model for c in candidate.cards):
+                        series = candidate
+            origin = "Serie guardada" if series is not None else "Muestra sin guardar"
+            if series is None:
+                series = _provisional_series(model, series_id, start)
             cards = series.cards
             svg = A4SvgRenderer(layout=self._layout(), style=self._style()).render_columns(cards, cards)
             self._preview_svg_text = svg
-            self.preview_info.setText(f"A4 · 2 columnas · 6 filas · {self.width.value()} × {self.height.value()} mm")
+            self.preview_info.setText(f"{origin} {series_id} · A4 · 2 columnas · 6 filas · {self.width.value()} × {self.height.value()} mm")
             self.preview_widget.load(svg.encode("utf-8"))
         except (ValueError, TypeError, RuntimeError):
             self._preview_svg_text = ""
+            self.preview_widget.load(b"")
+            self.preview_info.setText("No se pudo mostrar ese cartón.")
 
     def section_buttons_text(self):
         return [self.section_list.item(i).text() for i in range(self.section_list.count())]

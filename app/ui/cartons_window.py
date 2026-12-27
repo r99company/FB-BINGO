@@ -156,7 +156,7 @@ class CartonsWindow(QWidget):
 
     def open_designer(self):
         if self.designer is None:
-            self.designer = DesignerWindow()
+            self.designer = DesignerWindow(SQLiteSeriesRepository(database_path()))
         self.designer.show()
         self.designer.raise_()
         self.designer.activateWindow()
