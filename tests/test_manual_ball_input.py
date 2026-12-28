@@ -3,6 +3,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 from app.ui.main_window import BingoMainWindow
 from app.ui.main import BingoMainWindow as OperationalBingoMainWindow
@@ -143,6 +145,30 @@ def test_ctrl4_operational_shortcut_finalizes_and_starts_new_game():
         assert window._finalized
         assert window.game.history == (47,)
         shortcut.activated.emit()
+        assert not window._finalized
+        assert window.game.history == ()
+    finally:
+        window.close()
+        app.quit()
+
+
+def test_ctrl4_dispatches_from_focused_manual_input():
+    app = QApplication.instance() or QApplication([])
+    window = OperationalBingoMainWindow()
+    try:
+        window.show()
+        window.activateWindow()
+        window.ball_input.setFocus()
+        app.processEvents()
+        window.call_number(47)
+        window.ball_input.setFocus()
+        QTest.keyClick(window.ball_input, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert window._finalized
+        assert window.game.history == (47,)
+        window.ball_input.setFocus()
+        QTest.keyClick(window.ball_input, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
         assert not window._finalized
         assert window.game.history == ()
     finally:
