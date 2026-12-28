@@ -3,6 +3,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 from app.ui.main_window import BingoMainWindow
 from app.ui.main import BingoMainWindow as OperationalBingoMainWindow
@@ -114,8 +116,10 @@ def test_operator_has_f1_to_f4_shortcuts():
     app = QApplication.instance() or QApplication([])
     window = OperationalBingoMainWindow()
     shortcuts = window.findChildren(QShortcut)
-    sequences = {shortcut.key().toString() for shortcut in shortcuts}
-    assert {"F1", "F2", "F3", "F4"}.issubset(sequences)
+    sequences = [shortcut.key().toString() for shortcut in shortcuts if shortcut.isEnabled()]
+    for sequence in ("F1", "Ctrl+1", "F2", "Ctrl+2", "F3", "Ctrl+3", "F4", "Ctrl+4", "Ctrl+F4", "F11"):
+        assert sequences.count(sequence) == 1, sequence
+    assert "Ctrl+5" not in sequences
     window.close()
     app.quit()
 
@@ -128,3 +132,52 @@ def test_operator_has_global_ctrl5_verification_action():
     assert any(action.isEnabled() for action in actions)
     window.close()
     app.quit()
+
+
+def test_ctrl4_operational_shortcut_finalizes_and_starts_new_game():
+    app = QApplication.instance() or QApplication([])
+    window = OperationalBingoMainWindow()
+    try:
+        window.call_number(47)
+        shortcut = next(s for s in window.findChildren(QShortcut)
+                        if s.isEnabled() and s.key().toString() == "Ctrl+4")
+        shortcut.activated.emit()
+        assert window._finalized
+        assert window.game.history == (47,)
+        shortcut.activated.emit()
+        assert not window._finalized
+        assert window.game.history == ()
+    finally:
+        window.close()
+        app.quit()
+
+
+def test_ctrl4_dispatches_from_focused_manual_input(monkeypatch):
+    # A visible window asks for confirmation before resetting. Exercise both
+    # answers without blocking the unattended Qt event loop.
+    answers = iter((False, True))
+    monkeypatch.setattr("app.ui.main._confirm_new_game", lambda self: next(answers))
+    app = QApplication.instance() or QApplication([])
+    window = OperationalBingoMainWindow()
+    try:
+        window.show()
+        window.activateWindow()
+        window.ball_input.setFocus()
+        app.processEvents()
+        window.call_number(47)
+        window.ball_input.setFocus()
+        QTest.keyClick(window.ball_input, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert window._finalized
+        assert window.game.history == (47,)
+        QTest.keyClick(window, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert window._finalized
+        assert window.game.history == (47,)
+        QTest.keyClick(window, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert not window._finalized
+        assert window.game.history == ()
+    finally:
+        window.close()
+        app.quit()

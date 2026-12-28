@@ -307,6 +307,11 @@ def _wire_help_f4(self: BingoMainWindow) -> None:
 
 
 def _install_operator_shortcuts(self: BingoMainWindow) -> None:
+    # The base window already installed shortcuts. Disable them before wiring
+    # operational callbacks so Qt cannot dispatch ambiguous key sequences.
+    for shortcut in getattr(self, "_operator_shortcuts", ()):
+        shortcut.setEnabled(False)
+        shortcut.deleteLater()
     self._operator_shortcuts = []
     shortcuts = (
         ("F1", self.draw_number),
@@ -316,6 +321,9 @@ def _install_operator_shortcuts(self: BingoMainWindow) -> None:
         ("F3", self.undo_number),
         ("Ctrl+3", self.undo_number),
         ("F4", lambda: _f4_action(self)),
+        ("Ctrl+4", lambda: _f4_action(self)),
+        ("Ctrl+F4", lambda: _f4_action(self)),
+        ("F11", self._toggle_fullscreen),
     )
     for sequence, callback in shortcuts:
         shortcut = QShortcut(QKeySequence(sequence), self)
