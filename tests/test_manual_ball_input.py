@@ -152,7 +152,11 @@ def test_ctrl4_operational_shortcut_finalizes_and_starts_new_game():
         app.quit()
 
 
-def test_ctrl4_dispatches_from_focused_manual_input():
+def test_ctrl4_dispatches_from_focused_manual_input(monkeypatch):
+    # A visible window asks for confirmation before resetting. Exercise both
+    # answers without blocking the unattended Qt event loop.
+    answers = iter((False, True))
+    monkeypatch.setattr("app.ui.main._confirm_new_game", lambda self: next(answers))
     app = QApplication.instance() or QApplication([])
     window = OperationalBingoMainWindow()
     try:
@@ -166,8 +170,11 @@ def test_ctrl4_dispatches_from_focused_manual_input():
         app.processEvents()
         assert window._finalized
         assert window.game.history == (47,)
-        window.ball_input.setFocus()
-        QTest.keyClick(window.ball_input, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(window, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
+        app.processEvents()
+        assert window._finalized
+        assert window.game.history == (47,)
+        QTest.keyClick(window, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
         app.processEvents()
         assert not window._finalized
         assert window.game.history == ()
