@@ -114,8 +114,10 @@ def test_operator_has_f1_to_f4_shortcuts():
     app = QApplication.instance() or QApplication([])
     window = OperationalBingoMainWindow()
     shortcuts = window.findChildren(QShortcut)
-    sequences = {shortcut.key().toString() for shortcut in shortcuts}
-    assert {"F1", "F2", "F3", "F4"}.issubset(sequences)
+    sequences = [shortcut.key().toString() for shortcut in shortcuts if shortcut.isEnabled()]
+    for sequence in ("F1", "Ctrl+1", "F2", "Ctrl+2", "F3", "Ctrl+3", "F4", "Ctrl+4", "Ctrl+F4", "F11"):
+        assert sequences.count(sequence) == 1, sequence
+    assert "Ctrl+5" not in sequences
     window.close()
     app.quit()
 
@@ -128,3 +130,21 @@ def test_operator_has_global_ctrl5_verification_action():
     assert any(action.isEnabled() for action in actions)
     window.close()
     app.quit()
+
+
+def test_ctrl4_operational_shortcut_finalizes_and_starts_new_game():
+    app = QApplication.instance() or QApplication([])
+    window = OperationalBingoMainWindow()
+    try:
+        window.call_number(47)
+        shortcut = next(s for s in window.findChildren(QShortcut)
+                        if s.isEnabled() and s.key().toString() == "Ctrl+4")
+        shortcut.activated.emit()
+        assert window._finalized
+        assert window.game.history == (47,)
+        shortcut.activated.emit()
+        assert not window._finalized
+        assert window.game.history == ()
+    finally:
+        window.close()
+        app.quit()
