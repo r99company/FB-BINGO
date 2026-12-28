@@ -471,6 +471,7 @@ def main(argv=None) -> int:
         app = QApplication(sys.argv if argv is None else [sys.argv[0], *args])
         window = BingoMainWindow()
         window.show()
+        QTimer.singleShot(0, window.configure_prizes)
         return app.exec()
     except Exception as exc:
         _show_startup_error(exc)
