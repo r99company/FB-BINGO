@@ -35,7 +35,7 @@ jobs:
         run: python -u -m pytest -vv --durations=20 -o faulthandler_timeout=60 --ignore=tests/test_cards_generator.py --deselect=tests/test_dynamic_generation.py::test_250_series_can_be_generated_without_random_failure
 
   benchmark-15000:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/quality-card-regression'
+    if: github.event_name == 'pull_request' && (github.head_ref == 'fix/quality-card-regression' || github.head_ref == 'test/windows-installer-data-preservation')
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
