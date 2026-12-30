@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QPageSize
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
@@ -142,23 +142,26 @@ class GeneratorWidget(QWidget):
         """Envía exactamente la vista A4 actual al diálogo de impresión de Windows."""
         try:
             if self._series is None:
-                self.generate_series()
-            if self._series is None:
-                raise ValueError("No hay una serie generada")
+                raise ValueError("Selecciona una serie existente antes de imprimir")
             if not self._svg:
                 self._render_preview()
 
             printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
             dialog = QPrintDialog(printer, self)
             dialog.setWindowTitle("FB-BINGO — Imprimir hoja A4")
             if dialog.exec() != QPrintDialog.DialogCode.Accepted:
                 return
 
+            if printer.pageLayout().pageSize().id() != QPageSize.PageSizeId.A4:
+                raise ValueError("Selecciona papel A4 para imprimir")
             renderer = QSvgRenderer(self._svg.encode("utf-8"))
             if not renderer.isValid():
                 raise ValueError("La vista A4 generada no es válida para imprimir")
 
-            painter = QPainter(printer)
+            painter = QPainter()
+            if not painter.begin(printer):
+                raise RuntimeError("No se pudo iniciar la impresión")
             try:
                 page = printer.pageRect(QPrinter.Unit.DevicePixel)
                 renderer.render(painter, QRectF(page))
