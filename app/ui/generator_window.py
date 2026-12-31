@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPageSize, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
@@ -259,10 +259,22 @@ class GeneratorWidget(QWidget):
         try:
             start, _, count = self._requested_range()
             if self._loaded_start_card != start or self._loaded_card_count != count: raise ValueError("Primero pulsa CARGAR / GENERAR SERIES para ese rango")
-            printer = QPrinter(QPrinter.PrinterMode.HighResolution); printer.setPageSize(QPrinter.PageSize.A4)
-            dialog = QPrintDialog(printer, self); dialog.setWindowTitle("Imprimir series FB-BINGO · A4")
-            if dialog.exec() != QPrintDialog.DialogCode.Accepted: return
-            renderer = A4SvgRenderer(style=self._style()); painter = QPainter(printer); pages = 0
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+            dialog = QPrintDialog(printer, self)
+            dialog.setWindowTitle("Imprimir series FB-BINGO · A4")
+            if dialog.exec() != QPrintDialog.DialogCode.Accepted:
+                self.preview_label.setText("IMPRESIÓN CANCELADA · No se inició un nuevo trabajo.")
+                return
+            if not printer.isValid():
+                raise RuntimeError("Selecciona una impresora o destino PDF válido")
+            if printer.pageLayout().pageSize().id() != QPageSize.PageSizeId.A4:
+                raise ValueError("Selecciona papel A4 (210 × 297 mm) en el diálogo de impresión")
+            renderer = A4SvgRenderer(style=self._style())
+            painter = QPainter()
+            if not painter.begin(printer):
+                raise RuntimeError("No se pudo iniciar el trabajo de impresión")
+            pages = 0
             try:
                 step = 6 if self.duplicate_column.isChecked() else 12
                 for offset in range(0, count, step):
@@ -272,9 +284,20 @@ class GeneratorWidget(QWidget):
                     if not svg_renderer.isValid(): raise RuntimeError(f"No se pudo preparar la hoja que comienza en {start + offset:,}")
                     if pages and not printer.newPage(): raise RuntimeError("La impresora no pudo crear una nueva página A4")
                     svg_renderer.render(painter); pages += 1
-            finally: painter.end()
-            self.preview_label.setText(f"IMPRESIÓN COMPLETADA · {pages:,} hojas A4 · {count:,} cartones. Los cartones quedan disponibles para futuras reimpresiones.")
-        except (ValueError, OSError, RuntimeError, KeyError) as exc: QMessageBox.warning(self, "Error de impresión", str(exc))
+            finally:
+                ended = painter.end()
+            if not ended or printer.printerState() in (
+                QPrinter.PrinterState.Aborted, QPrinter.PrinterState.Error
+            ):
+                raise RuntimeError("No se pudo finalizar el trabajo de impresión; comprueba si se imprimió alguna hoja antes de reintentar")
+            if printer.outputFormat() == QPrinter.OutputFormat.PdfFormat:
+                status = "EXPORTACIÓN PDF FINALIZADA"
+            else:
+                status = "TRABAJO DE IMPRESIÓN ENVIADO"
+            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones. Los cartones quedan disponibles para futuras reimpresiones.")
+        except (ValueError, OSError, RuntimeError, KeyError) as exc:
+            self.preview_label.setText("IMPRESIÓN NO CONFIRMADA · Revisa el aviso antes de reintentar.")
+            QMessageBox.warning(self, "Error de impresión", str(exc))
 
     def save_a4(self) -> None:
         try:
