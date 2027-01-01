@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from xml.etree import ElementTree as ET
 from decimal import Decimal, InvalidOperation
 
 from app.cards import BingoCard, CardModel
-from app.printing import A4SvgRenderer, PrintStyle
+from app.ui.public_verification import verification_card_svg
 from app.verification import CardCheckService, VerificationRecord, VerificationService
 
 try:
@@ -19,49 +18,61 @@ except ImportError:  # pragma: no cover
 class VerificationWindow(QWidget):
     """Verificación operativa por número, mostrando el cartón exacto y las bolas jugadas."""
 
-    def __init__(self, card_lookup=None, called_numbers=None, verification_service: VerificationService | None = None, expected_model: CardModel | str | None = None, called_numbers_provider=None, expected_model_provider=None, prizes_provider=None):
+    def __init__(self, card_lookup=None, called_numbers=None, verification_service: VerificationService | None = None, expected_model: CardModel | str | None = None, called_numbers_provider=None, expected_model_provider=None, prizes_provider=None, public_window_provider=None):
         super().__init__()
         self.setWindowTitle("FB-BINGO — Verificación de cartón")
-        self.resize(1050, 690)
-        self.setMinimumSize(840, 590)
+        self.resize(1280, 720)
+        self.setMinimumSize(1060, 640)
         self.card_lookup = card_lookup
         self.called_numbers = called_numbers if called_numbers is not None else set()
         self.called_numbers_provider = called_numbers_provider
         self.expected_model_provider = expected_model_provider
         self.prizes_provider = prizes_provider
+        self.public_window_provider = public_window_provider
+        self._public_window = None
+        self._public_payload = None
         self._prizes = {}
         self.verification_service = verification_service
         self.expected_model = expected_model
         self.result: VerificationRecord | None = None
         self._verified_snapshot = None
         self._live_snapshot = None
-        self._renderer = A4SvgRenderer(style=PrintStyle(show_qr_zone=True, show_serial=True, show_model=False))
         self.card_preview = QSvgWidget()
-        self.card_preview.setMinimumHeight(250)
+        self.card_preview.setMinimumHeight(210)
         self.card_preview.setProperty("svg_content", "")
         self.setStyleSheet("""
-            QWidget { background:#071021; color:#F7F9FF; font-family:'Segoe UI'; }
-            QWidget#Panel { background:#0E2139; border:1px solid #294B67; border-radius:14px; }
+            QWidget { background:#0B1322; color:#EAF1FA; font-family:'Segoe UI', 'DejaVu Sans'; font-size:13px; }
+            QWidget#Panel { background:#121F32; border:1px solid #25364C; border-radius:16px; }
+            QWidget#MainPanel { background:#101C2D; border:1px solid #27384F; border-radius:16px; }
             QLabel { background:transparent; }
-            QLabel#Title { font-size:27px; font-weight:900; color:#FFFFFF; }
-            QLabel#Model { font-size:14px; font-weight:800; color:#8FD9FF; }
-            QLabel#Hint { color:#C8DAEF; font-size:13px; }
-            QLabel#Section { color:#8FD9FF; font-size:13px; font-weight:900; }
-            QLineEdit { background:#06142E; border:2px solid #216CA9; border-radius:8px; color:#FFFFFF; padding:9px; font-size:23px; font-weight:900; }
-            QLineEdit:focus { border-color:#FF4FA3; }
-            QPushButton { min-height:43px; background:#173551; border:1px solid #3B6C90; border-radius:8px; color:#FFFFFF; font-size:18px; font-weight:800; }
-            QPushButton:hover { background:#254A6A; border-color:#8FD9FF; }
-            QPushButton#Verify { background:#8FD9FF; color:#09233B; border-color:#B4E7FF; font-size:15px; }
-            QPushButton#Clear { font-size:13px; color:#FFD0E6; }
-            QLabel#Result { font-size:20px; font-weight:900; color:#F7FAFF; background:#162C46; border-radius:10px; padding:13px; }
-            QLabel#Result[tone="win"] { background:#134D43; color:#B5FFE2; border:1px solid #55D6A9; }
-            QLabel#Result[tone="line"] { background:#49233D; color:#FFD3E7; border:1px solid #FF75BD; }
-            QLabel#Result[tone="error"] { background:#482B27; color:#FFD7B5; border:1px solid #E89E73; }
-            QLabel#Payment { font-size:18px; font-weight:900; color:#D8F8FF; background:#183A51; border:1px solid #4D91B5; border-radius:8px; padding:9px; }
-            QLabel#PrizeDetail { font-size:14px; font-weight:800; color:#DDE8FF; }
-            QSvgWidget { background:#FFFFFF; border:1px solid #3B6C90; border-radius:10px; }
-            QProgressBar { background:#071021; border:1px solid #54708F; border-radius:7px; text-align:center; font-weight:bold; min-height:25px; color:#FFFFFF; }
-            QProgressBar::chunk { background:#326B80; border-radius:6px; }
+            QLabel#Brand { font-size:24px; font-weight:800; color:#D5EAFF; letter-spacing:1px; }
+            QLabel#Kicker { font-size:11px; font-weight:700; color:#83B8D7; }
+            QLabel#Title { font-size:25px; font-weight:700; color:#F8FAFC; }
+            QLabel#Model { font-size:14px; font-weight:700; color:#B6DCEE; }
+            QLabel#Hint { color:#A7B7C9; font-size:12px; }
+            QLabel#Section { color:#C3D5E8; font-size:14px; font-weight:700; }
+            QLabel#Label { color:#94AAC2; font-size:12px; font-weight:600; }
+            QLabel#StatusKicker { color:#93AEC7; font-size:11px; font-weight:700; }
+            QLineEdit { background:#0B1424; border:1px solid #38516D; border-radius:10px; color:#F8FAFC; padding:10px; font-size:24px; font-weight:700; selection-background-color:#CB80A8; selection-color:#101A2A; }
+            QLineEdit:focus { border:2px solid #E3A3CA; padding:9px; }
+            QPushButton { min-height:48px; background:#1B2D43; border:1px solid #344A61; border-radius:10px; color:#F4F8FE; font-size:21px; font-weight:700; }
+            QPushButton:hover { background:#29425F; border-color:#9ED1EF; }
+            QPushButton:pressed { background:#304B68; }
+            QPushButton#Verify { background:#E3B3D1; color:#172239; border:1px solid #F3CDE7; font-size:17px; font-weight:800; min-height:48px; }
+            QPushButton#Verify:hover { background:#F0C7E1; }
+            QPushButton#Clear { background:transparent; border:1px solid #3C5068; min-height:35px; font-size:13px; color:#D8E5F4; }
+            QPushButton#Clear:disabled { color:#667B91; border-color:#28394D; }
+            QLabel#Result { font-size:20px; font-weight:800; color:#D8E6F6; background:#1B3045; border-radius:12px; padding:16px; }
+            QLabel#Result[tone="win"] { background:#153A37; color:#CFF7E5; border-left:5px solid #5FC4A2; }
+            QLabel#Result[tone="line"] { background:#3C2942; color:#F5D6E9; border-left:5px solid #E3A3CA; }
+            QLabel#Result[tone="error"] { background:#3A2C34; color:#FFD0BE; border-left:5px solid #DB9F85; }
+            QLabel#Payment { font-size:15px; font-weight:700; color:#DBE3EA; background:#182A3F; border-radius:10px; padding:12px; }
+            QLabel#PrizeDetail { font-size:13px; font-weight:600; color:#C5D4E6; }
+            QLabel#ActivePrizes { font-size:14px; color:#E2EDF7; background:#182A3D; border-radius:10px; padding:12px; }
+            QSvgWidget { background:transparent; border:0; }
+            QProgressBar { background:#1C2B40; border:0; border-radius:8px; text-align:center; font-weight:700; min-height:24px; color:#EEF7FF; }
+            QProgressBar::chunk { background:#3B8294; border-radius:8px; }
+            QLabel#Live { background:#172C41; color:#C4E9F7; border-radius:9px; padding:10px; font-size:13px; font-weight:700; }
         """)
         self.serial_input = QLineEdit()
         self.serial_input.setPlaceholderText("Ej. 11534")
@@ -74,19 +85,26 @@ class VerificationWindow(QWidget):
         self.detail_label = QLabel(""); self.detail_label.setObjectName("Hint"); self.detail_label.setWordWrap(True); self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.prize_detail_label = QLabel(""); self.prize_detail_label.setObjectName("PrizeDetail"); self.prize_detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.prize_detail_label.setWordWrap(True); self.prize_detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.payment_label = QLabel("Premio: —"); self.payment_label.setObjectName("Payment"); self.payment_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.payment_label.setWordWrap(True)
-        self.active_prizes_label = QLabel(); self.active_prizes_label.setObjectName("Hint"); self.active_prizes_label.setWordWrap(True)
-        self.live_label = QLabel(); self.live_label.setObjectName("Model"); self.live_label.setWordWrap(True)
+        self.active_prizes_label = QLabel(); self.active_prizes_label.setObjectName("ActivePrizes"); self.active_prizes_label.setWordWrap(True)
+        self.live_label = QLabel(); self.live_label.setObjectName("Live"); self.live_label.setWordWrap(True)
         self.calls_label = QLabel(); self.calls_label.setObjectName("Hint"); self.calls_label.setWordWrap(True)
         self.hits = QProgressBar(); self.hits.setRange(0, 15); self.hits.setFormat("—   Aciertos del cartón")
         self.missing_label = QLabel("Los números faltantes aparecerán aquí."); self.missing_label.setObjectName("Hint"); self.missing_label.setWordWrap(True)
         button = QPushButton("VERIFICAR · ENTER"); button.setObjectName("Verify"); button.clicked.connect(self.verify)
-        layout = QVBoxLayout(self); layout.setContentsMargins(18, 16, 18, 16); layout.setSpacing(10)
-        title = QLabel("FB • BINGO  /  Verificación"); title.setObjectName("Title")
-        layout.addWidget(title); layout.addWidget(self.model_label)
-        body = QHBoxLayout(); body.setSpacing(16); layout.addLayout(body, 1)
-        left_panel = QWidget(); left_panel.setObjectName("Panel"); left_panel.setFixedWidth(315); left = QVBoxLayout(left_panel); left.setContentsMargins(14, 14, 14, 14); left.setSpacing(9)
-        label = QLabel("01  ·  NÚMERO O SERIAL"); label.setObjectName("Section")
-        left.addWidget(label); left.addWidget(self.serial_input)
+        layout = QVBoxLayout(self); layout.setContentsMargins(22, 16, 22, 18); layout.setSpacing(14)
+        header = QHBoxLayout(); header.setSpacing(22)
+        brand = QLabel("FB·BINGO"); brand.setObjectName("Brand"); header.addWidget(brand)
+        heading = QVBoxLayout(); heading.setSpacing(1)
+        category = QLabel("CONSOLA OPERATIVA"); category.setObjectName("Kicker"); heading.addWidget(category)
+        title = QLabel("Verificación de cartones"); title.setObjectName("Title"); heading.addWidget(title)
+        header.addLayout(heading); header.addStretch(1); header.addWidget(self.model_label)
+        layout.addLayout(header)
+        body = QHBoxLayout(); body.setSpacing(15); layout.addLayout(body, 1)
+        left_panel = QWidget(); left_panel.setObjectName("Panel"); left_panel.setFixedWidth(264)
+        left = QVBoxLayout(left_panel); left.setContentsMargins(16, 18, 16, 16); left.setSpacing(10)
+        label = QLabel("Buscar cartón"); label.setObjectName("Section"); left.addWidget(label)
+        caption = QLabel("Número o serial impreso"); caption.setObjectName("Label"); left.addWidget(caption)
+        left.addWidget(self.serial_input)
         keypad = QGridLayout(); keypad.setSpacing(7)
         for index, digit in enumerate("789456123"):
             key = QPushButton(digit); key.setObjectName("Key"+digit); key.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -95,14 +113,35 @@ class VerificationWindow(QWidget):
             key = QPushButton(value); key.setObjectName("KeyBackspace" if value == "⌫" else "Key"+value); key.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             key.clicked.connect(lambda checked=False, digit=value: self._key(digit)); keypad.addWidget(key, 3, index)
         left.addLayout(keypad); left.addWidget(button)
-        clear = QPushButton("LIMPIAR / NUEVO CARTÓN"); clear.setObjectName("Clear"); clear.clicked.connect(self.serial_input.clear); left.addWidget(clear)
-        left.addWidget(self.live_label); left.addWidget(self.calls_label); left.addWidget(self.active_prizes_label); left.addStretch(1)
-        body.addWidget(left_panel, 0)
-        right = QVBoxLayout(); right.setSpacing(8); body.addLayout(right, 1)
-        section = QLabel("02  ·  RESULTADO Y CARTÓN ORIGINAL"); section.setObjectName("Section")
-        right.addWidget(section); right.addWidget(self.result_label); right.addWidget(self.payment_label); right.addWidget(self.card_preview, 1)
-        legend = QLabel("● Rosa: número cantado    •    Marco verde: línea completa"); legend.setObjectName("Hint")
-        right.addWidget(legend); right.addWidget(self.hits); right.addWidget(self.missing_label); right.addWidget(self.prize_detail_label); right.addWidget(self.detail_label)
+        clear = QPushButton("Limpiar / nuevo cartón"); clear.setObjectName("Clear"); clear.clicked.connect(self.serial_input.clear); left.addWidget(clear)
+        self.public_button = QPushButton("Mostrar en pantalla pública"); self.public_button.setObjectName("Clear"); self.public_button.setEnabled(False); self.public_button.clicked.connect(self._show_public); left.addWidget(self.public_button)
+        left.addSpacing(6); live_title = QLabel("Partida en directo"); live_title.setObjectName("Section"); left.addWidget(live_title)
+        left.addWidget(self.live_label)
+        # The full 90-ball history is available without expanding the console.
+        from PySide6.QtWidgets import QScrollArea
+        history_scroll = QScrollArea(); history_scroll.setWidgetResizable(True); history_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        history_scroll.setStyleSheet("QScrollArea {background:transparent;border:0;} QScrollArea > QWidget > QWidget {background:transparent;}")
+        history_scroll.setWidget(self.calls_label); history_scroll.setMinimumHeight(45); left.addWidget(history_scroll, 1)
+        body.addWidget(left_panel)
+        main_panel = QWidget(); main_panel.setObjectName("MainPanel")
+        center = QVBoxLayout(main_panel); center.setContentsMargins(18, 18, 18, 16); center.setSpacing(11)
+        section = QLabel("RESULTADO DE LA CONSULTA"); section.setObjectName("StatusKicker")
+        center.addWidget(section); center.addWidget(self.result_label); center.addWidget(self.prize_detail_label)
+        card_title = QLabel("Matriz original del cartón"); card_title.setObjectName("Section"); center.addWidget(card_title)
+        center.addWidget(self.card_preview, 1)
+        legend = QLabel("● Rosa  ·  Número cantado     ▭ Verde  ·  Línea completa"); legend.setObjectName("Hint"); center.addWidget(legend)
+        center.addWidget(self.hits); center.addWidget(self.missing_label); center.addWidget(self.detail_label)
+        body.addWidget(main_panel, 1)
+        prize_panel = QWidget(); prize_panel.setObjectName("Panel"); prize_panel.setFixedWidth(278)
+        right = QVBoxLayout(prize_panel); right.setContentsMargins(16, 18, 16, 16); right.setSpacing(12)
+        title2 = QLabel("Premios de partida"); title2.setObjectName("Section"); right.addWidget(title2)
+        desc = QLabel("Importes activos configurados por el operador."); desc.setObjectName("Hint"); desc.setWordWrap(True); right.addWidget(desc)
+        right.addWidget(self.active_prizes_label)
+        title3 = QLabel("Modalidades alcanzadas"); title3.setObjectName("Section"); right.addWidget(title3)
+        right.addWidget(self.payment_label)
+        notice = QLabel("La verificación no registra un pago. Los premios no se acumulan automáticamente."); notice.setObjectName("Hint"); notice.setWordWrap(True); right.addWidget(notice)
+        right.addStretch(1); body.addWidget(prize_panel)
+        self._clear_card()
         self._update_live(self.called_numbers)
         self._refresh_timer = QTimer(self); self._refresh_timer.setInterval(300); self._refresh_timer.timeout.connect(self._refresh_live)
         self._refresh_timer.start()
@@ -125,6 +164,11 @@ class VerificationWindow(QWidget):
     def _invalidate(self, text: str, tone: str = "neutral") -> None:
         self.result = None
         self._verified_snapshot = None
+        self._public_payload = None
+        if hasattr(self, "public_button"):
+            self.public_button.setEnabled(False)
+        if self._public_window is not None:
+            self._public_window.clear_public_verification()
         self._clear_card()
         self._set_status(text, tone)
         self.prize_detail_label.clear(); self.detail_label.clear(); self.payment_label.setText("Premio: —")
@@ -186,91 +230,37 @@ class VerificationWindow(QWidget):
         return f"Modelo de partida: {model}"
 
     def _clear_card(self) -> None:
-        self.card_preview.load(QByteArray()); self.card_preview.setProperty("svg_content", "")
+        placeholder = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 295">
+          <rect x="8" y="8" width="584" height="279" rx="15" fill="#17283D" stroke="#38526B" stroke-dasharray="6 8"/>
+          <g fill="none" stroke="#49647D" stroke-width="2"><rect x="260" y="83" width="80" height="62" rx="9"/><path d="M260 105h80M286 105v40M313 105v40M260 125h80"/></g>
+          <text x="300" y="176" fill="#D0E1EF" font-family="sans-serif" font-size="18" text-anchor="middle" font-weight="bold">Cartón sin consultar</text>
+          <text x="300" y="202" fill="#9BB2C8" font-family="sans-serif" font-size="13" text-anchor="middle">Ingrese un número válido y pulse Verificar.</text>
+        </svg>"""
+        self.card_preview.load(QByteArray(placeholder.encode("utf-8")))
+        self.card_preview.renderer().setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
+        self.card_preview.setProperty("svg_content", "")
 
     def _render_card(self, card: BingoCard, called_numbers: set[int] | frozenset[int]) -> None:
-        svg = self._renderer.render_card(card, width=180.0, height=82.0)
-        line_rows = self._line_rows_for_card(card, called_numbers)
-        svg = self._add_called_marks(svg, called_numbers, line_rows)
-        self.card_preview.load(QByteArray(svg.encode("utf-8"))); self.card_preview.setProperty("svg_content", svg); self.card_preview.update()
+        svg = verification_card_svg(card, called_numbers)
+        self.card_preview.load(QByteArray(svg.encode("utf-8")))
+        self.card_preview.renderer().setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
+        self.card_preview.setProperty("svg_content", svg)
+        self.card_preview.update()
 
-    @staticmethod
-    def _line_rows_for_card(card: BingoCard, called_numbers: set[int] | frozenset[int]) -> tuple[int, ...]:
-        called = {int(number) for number in called_numbers if isinstance(number, int) and 1 <= number <= 90}
-        return tuple(
-            row for row in range(3)
-            if any(value is not None for value in card.grid[row])
-            and all(value is None or value in called for value in card.grid[row])
-        )
+    def _show_public(self) -> None:
+        if self._public_payload is None or self.public_window_provider is None:
+            return
+        # Recheck the live snapshot before presenting any past verification.
+        self._refresh_live()
+        if self._public_payload is None:
+            return
+        self._public_window = self.public_window_provider()
+        self._public_window.present_public_verification(*self._public_payload)
 
-    @staticmethod
-    def _add_called_marks(
-        svg: str,
-        called_numbers: set[int] | frozenset[int],
-        line_rows: tuple[int, ...] = (),
-    ) -> str:
-        """Añade un halo visual solo a números 1–90 que ya fueron cantados, sin alterar impresión."""
-        called = {int(number) for number in called_numbers if isinstance(number, int) and 1 <= number <= 90}
-        root = ET.fromstring(svg)
-        for parent in root.iter():
-            children = list(parent)
-            row_points: dict[float, list[tuple[float, float]]] = {}
-            for element in children:
-                if not element.tag.endswith("text") or element.text is None:
-                    continue
-                if element.text == "CARTÓN":
-                    element.set("y", "5.0")
-                    continue
-                if element.text.strip().isdigit() and len(element.text.strip()) == 6:
-                    element.set("font-size", "8.5")
-                    continue
-                try:
-                    value = int(element.text.strip())
-                except ValueError:
-                    continue
-                if not 1 <= value <= 90 or element.text.strip() != str(value):
-                    continue
-                if "x" not in element.attrib or "y" not in element.attrib:
-                    continue
-                try:
-                    x = float(element.attrib["x"])
-                    y = float(element.attrib["y"])
-                except ValueError:
-                    continue
-                row_points.setdefault(round(y, 2), []).append((x, y))
-                if value not in called:
-                    continue
-                circle = ET.Element("{http://www.w3.org/2000/svg}circle", {
-                    "class": "called-number",
-                    "cx": f"{x:.2f}",
-                    "cy": f"{y - 2.3:.2f}",
-                    "r": "6.2",
-                    "fill": "#FF4FA3",
-                    "fill-opacity": "0.32",
-                    "stroke": "#FF4FA3",
-                    "stroke-width": "0.8",
-                })
-                parent.insert(list(parent).index(element), circle)
-                element.attrib["fill"] = "#27172A"
-            if row_points and line_rows:
-                row_ys = sorted(row_points)
-                for row_index in line_rows:
-                    if row_index >= len(row_ys):
-                        continue
-                    row_y = row_ys[row_index]
-                    highlight = ET.Element("{http://www.w3.org/2000/svg}rect", {
-                        "class": "line-row-highlight",
-                        "x": "0.8",
-                        "y": f"{row_y - 11.7:.2f}",
-                        "width": "178.4",
-                        "height": "17.0",
-                        "rx": "2.5",
-                        "fill": "none",
-                        "stroke": "#147D74",
-                        "stroke-width": "1.1",
-                    })
-                    parent.append(highlight)
-        return ET.tostring(root, encoding="unicode")
+    def closeEvent(self, event) -> None:
+        if self._public_window is not None:
+            self._public_window.clear_public_verification()
+        super().closeEvent(event)
 
     def verify(self) -> VerificationRecord | None:
         serial = self.serial_input.text().strip()
@@ -319,6 +309,8 @@ class VerificationWindow(QWidget):
         self.hits.setFormat("%v / %m   Aciertos del cartón")
         self.missing_label.setText("Faltantes: " + (" · ".join(map(str, missing)) if missing else "Ninguno"))
         self._render_card(card, called)
+        self._public_payload = (card, tuple(self.called_numbers), bingo, rows, self._payment_text(bingo, rows))
+        self.public_button.setEnabled(self.public_window_provider is not None)
 
     @staticmethod
     def _amount(value) -> str | None:
@@ -336,7 +328,7 @@ class VerificationWindow(QWidget):
         labels = (("line", "Línea"), ("double_line", "Doble línea"), ("bingo", "Bingo"), ("second_bingo", "Segundo bingo"))
         entries = [f"{label}: {self._amount(self._prizes.get(key + '_amount')) or 'sin monto'}"
                    for key, label in labels if self._prizes.get(key) is True]
-        self.active_prizes_label.setText("Premios activos de esta partida:\n" + "\n".join(entries) if entries else "Premios activos: sin configurar")
+        self.active_prizes_label.setText("\n\n".join(entries) if entries else "Sin premios configurados")
 
     def _payment_text(self, bingo: bool, rows: tuple[int, ...]) -> str:
         if not bingo and not rows:
@@ -361,7 +353,7 @@ class VerificationWindow(QWidget):
         heading = "Premios configurados · no suman ni confirman pago"
         if bingo and self._prizes.get("second_bingo") is True:
             heading += " · confirmar orden"
-        return heading + "\n" + "   |   ".join(entries)
+        return heading + "\n\n" + "\n".join(entries)
 
     def _show_operational_result(self, result: VerificationRecord, called) -> None:
         if result.card is None:
