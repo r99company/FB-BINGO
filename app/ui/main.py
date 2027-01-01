@@ -72,6 +72,7 @@ def _open_verification(self: BingoMainWindow) -> None:
                 called_numbers_provider=lambda window=self: window.game.history,
                 expected_model_provider=lambda window=self: window.model_selector.current_model,
                 prizes_provider=lambda window=self: window.active_prizes,
+                public_window_provider=lambda window=self: _verification_tv(window),
                 verification_service=service,
                 expected_model=self.model_selector.current_model,
             )
@@ -126,12 +127,25 @@ def _publish_tv(self: BingoMainWindow) -> None:
         pass
 
 
+def _verification_tv(self: BingoMainWindow) -> TVWindow:
+    """Reuse local television window; use secondary screen if one is attached."""
+    _open_tv(self)
+    window = self.tv_window
+    screens = QApplication.screens()
+    if len(screens) > 1:
+        current = self.screen()
+        target = next((screen for screen in screens if screen != current), screens[1])
+        window.windowHandle().setScreen(target)
+        window.move(target.geometry().topLeft())
+        window.showFullScreen()
+    return window
+
 def _open_tv(self: BingoMainWindow) -> None:
     if getattr(self, "tv_window", None) is None:
         self.tv_window = TVWindow(self)
         self.tv_window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
     _show_window(self.tv_window)
-    self.tv_window.update_game(self.game.current_number, self.game.last_five)
+    self.tv_window.update_game(self.game.current_number, self.game.history)
 
 
 def _history_sync(self) -> None:
