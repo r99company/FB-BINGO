@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from app.cards import CardModel
+from app.cards import BingoCard, CardModel
 
 from .check import CardCheckService
 
@@ -26,6 +26,7 @@ class VerificationRecord:
     sale_type: str = ""
     line_rows: tuple[int, ...] = ()
     bingo: bool = False
+    card: BingoCard | None = None
 
     @property
     def has_prize(self) -> bool:
@@ -51,7 +52,9 @@ class VerificationService:
 
         try:
             card = self.repository.get_card(serial)
-            series_id, card_index = self.repository.get_card_position(serial)
+            if not serial.isdigit() and serial != card.serial:
+                raise KeyError(serial)
+            series_id, card_index = self.repository.get_card_position(card.serial)
         except KeyError as exc:
             raise ValueError(f"El cartón '{serial}' no existe en las series generadas") from exc
 
@@ -70,14 +73,9 @@ class VerificationService:
         seller = ""
         sale_type = ""
         if self.sales is not None:
-            canonical_serial = card.serial
-            for sale in self.sales.list_sales():
-                if sale.sale_type == "carton" and sale.serial == canonical_serial:
-                    sold, seller, sale_type = True, sale.seller, sale.sale_type
-                    break
-                if sale.sale_type == "serie" and sale.serial == series_id:
-                    sold, seller, sale_type = True, sale.seller, sale.sale_type
-                    break
+            sale = self.sales.find_card_sale(card.serial, series_id)
+            if sale is not None:
+                sold, seller, sale_type = True, sale.seller, sale.sale_type
 
         return VerificationRecord(
             serial=card.serial,
@@ -90,4 +88,5 @@ class VerificationService:
             sale_type=sale_type,
             line_rows=check.line_rows,
             bingo=check.bingo,
+            card=card,
         )
