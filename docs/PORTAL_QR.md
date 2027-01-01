@@ -19,3 +19,14 @@ incluyen datos personales, pagos ni estado de venta en los QR. El portal demo
 solo debe corresponder a cartones de prueba; para producción, configurar un
 portal propio con API de consulta de solo lectura, alcance por salón y acceso
 autorizado. No publicar una base maestra de cartones para este fin.
+
+## Distribución de impresión
+
+La opción inicial **Dos columnas iguales** coloca los mismos seis cartones
+en ambas columnas de la hoja A4: 6 cartones únicos, 12 físicos. Se conservan
+la matriz, serial y QR en la segunda columna. Por cada copia de un lote de
+15.000 cartones únicos se imprimirán 2.500 hojas (30.000 físicos).
+Desmarca la opción para usar hasta 12 cartones distintos por hoja: 1.250
+hojas (15.000 físicos). La vista previa, exportación SVG de la primera hoja y
+la impresión/PDF del rango utilizan la distribución seleccionada. Reimprimir
+no modifica los cartones guardados.
