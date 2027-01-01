@@ -8,6 +8,7 @@ from typing import Sequence
 
 from app.cards import BingoCard
 from app.printing.layout import A4PrintLayout, PrintStyle
+from app.printing.qr import render_qr_svg
 
 
 def _text(value: object) -> str:
@@ -71,75 +72,76 @@ class ModernA4SvgRenderer:
         encoded = base64.b64encode(path.read_bytes()).decode('ascii')
         return f'data:{mime};base64,{encoded}'
 
+    def _render_qr(self, card: BingoCard, qr_x: float, qr_y: float, qr_size: float) -> list[str]:
+        return render_qr_svg(self.style.portal_base_url, card.serial, qr_x, qr_y, qr_size)
+
     def _card(self, card: BingoCard, x: float, y: float, width: float, height: float) -> str:
-        header = min(21.0, height * 0.20)
-        footer = min(12.0, height * 0.12) if self.style.show_footer else 2.0
-        grid_top = header + 1.5
-        grid_bottom = height - footer - 1.5
-        gap_x = min(1.45, max(1.0, width / 78.0))
-        gap_y = min(1.65, max(1.15, height / 48.0))
-        cell_w = (width - gap_x * 8) / 9
-        cell_h = (grid_bottom - grid_top - gap_y * 2) / 3
-        logo = self._logo_href
-        serial = escape(card.serial)
-        series = escape(card.serial.split('-')[0])
-        card_number = escape(card.serial.split('-')[-1])
-        badge_w = min(29.0, width * 0.22)
+        # Express decoration and type in scalable physical points. No grid cell
+        # touches the trim, and the footer / header / QR never compete with it.
+        unit = min(width / 274.96, height / 128.98)
+        pad = 4.0 * unit
+        header = 24.0 * unit
+        footer = (17.5 if self.style.show_footer else 11.0 if self.style.show_serial else 4.0) * unit
+        grid_top, grid_bottom = header + 2.0 * unit, height - footer - 2.0 * unit
+        qr_size = 54.0 * unit if self.style.show_qr_zone else 0
+        qr_x = width - pad - qr_size
+        qr_y = (grid_top + grid_bottom - qr_size) / 2
+        grid_right = qr_x - 4.0 * unit if qr_size else width - pad
+        gap_x = gap_y = 1.6 * unit
+        cell_w = (grid_right - pad - 8 * gap_x) / 9
+        cell_h = (grid_bottom - grid_top - 2 * gap_y) / 3
         font = escape(self.style.font_family)
-        number_size = max(7.0, min(12.0, float(self.style.number_font_size)))
-        qr_size = min(12.0, max(9.0, header - 6.0)) if self.style.show_qr_zone else 0.0
-        qr_x = width - qr_size - 4.0 if qr_size else width
-        # La placa CARTÓN queda a la izquierda de la zona QR. Nunca comparte
-        # su rectángulo con el QR ni con el número identificador.
-        badge_x = max(4.0, qr_x - badge_w - 3.0) if qr_size else width - badge_w - 5.0
+        # Keep even bold two-digit values fully inside the narrowest cell.
+        number_size = min(max(7.0, float(self.style.number_font_size)) * unit,
+                          cell_w * .75, cell_h * .72)
+        serial = escape(card.serial)
+        series, card_number = escape(card.serial.split("-")[0]), escape(card.serial.split("-")[-1])
+        brand = self.style.brand_title or "FB-BINGO"
+        tag = self.style.brand_tagline
+        brand_end = width - 82 * unit
+        def fitted(value: str, preferred: float, space: float) -> float:
+            return min(preferred * unit, space / max(len(value) * .67, 1))
         out = [
             f'<g class="bingo-card" transform="translate({x:.2f},{y:.2f})">',
-            f'<rect width="{width:.2f}" height="{height:.2f}" rx="5" fill="{escape(self.style.background_color)}" stroke="{escape(self.style.border_color)}" stroke-width="1.2"/>',
-            f'<path d="M0 5 Q{width*.28:.2f} {header*.92:.2f} {width*.58:.2f} {header*.42:.2f} T{width:.2f} 4 L{width:.2f} 0 L0 0 Z" fill="{escape(self.style.accent_color)}" opacity="0.88"/>',
-            f'<path d="M0 {header*.76:.2f} Q{width*.30:.2f} {header*1.04:.2f} {width*.62:.2f} {header*.66:.2f} T{width:.2f} {header*.72:.2f}" fill="none" stroke="{escape(self.style.secondary_accent_color)}" stroke-width="3" opacity="0.95"/>',
+            f'<rect width="{width:.2f}" height="{height:.2f}" rx="{3*unit:.2f}" fill="{escape(self.style.background_color)}" stroke="{escape(self.style.border_color)}" stroke-width="{.8*unit:.2f}"/>',
+            f'<rect x="{pad:.2f}" y="{2*unit:.2f}" width="{width-2*pad:.2f}" height="{header-3*unit:.2f}" rx="{2.8*unit:.2f}" fill="#EEF8FF"/>',
+            f'<rect x="{pad:.2f}" y="{header-2*unit:.2f}" width="{width-2*pad:.2f}" height="{1.1*unit:.2f}" fill="{escape(self.style.secondary_accent_color)}"/>',
+            f'<circle cx="{14*unit:.2f}" cy="{12*unit:.2f}" r="{8.5*unit:.2f}" fill="{escape(self.style.accent_color)}"/>',
         ]
-        if logo:
-            out.append('<circle cx="14" cy="12" r="10" fill="#FFFFFF" opacity="0.96"/>')
-            out.append(f'<image href="{logo}" x="5" y="3" width="18" height="18" preserveAspectRatio="xMidYMid meet"/>')
+        if self._logo_href:
+            out.append(f'<image href="{self._logo_href}" x="{5*unit:.2f}" y="{3*unit:.2f}" width="{18*unit:.2f}" height="{18*unit:.2f}" preserveAspectRatio="xMidYMid meet"/>')
         else:
-            out.append('<circle cx="14" cy="12" r="10" fill="#FFFFFF" opacity="0.96"/>')
-            out.append('<text x="14" y="14.4" text-anchor="middle" font-family="Arial,sans-serif" font-size="6.4" font-weight="900" fill="#1A67B7">FB</text>')
-            out.append('<text x="14" y="19" text-anchor="middle" font-family="Arial,sans-serif" font-size="3.2" font-weight="900" fill="#FF4FA3">BINGO</text>')
-        out.append(f'<text x="31" y="10.5" font-family="{font},Arial,sans-serif" font-size="6.2" font-weight="900" fill="#1764B0">{escape(self.style.brand_title or "FB-BINGO")}</text>')
+            out.append(f'<text x="{14*unit:.2f}" y="{15*unit:.2f}" text-anchor="middle" font-family="Arial,sans-serif" font-size="{8*unit:.2f}" font-weight="900" fill="#FFFFFF">FB</text>')
+        out.append(f'<text x="{27*unit:.2f}" y="{12*unit:.2f}" font-family="{font},Arial,sans-serif" font-size="{fitted(brand,10,brand_end-27*unit):.2f}" font-weight="900" fill="#1764B0">{escape(brand)}</text>')
         if self.style.show_tagline:
-            out.append(f'<text x="31" y="17" font-family="{font},Arial,sans-serif" font-size="4.2" font-weight="bold" fill="#1764B0">{escape(self.style.brand_tagline)}</text>')
-
-        if qr_size:
-            out.append(f'<rect class="qr-zone" x="{qr_x:.2f}" y="3.0" width="{qr_size:.2f}" height="{qr_size:.2f}" rx="1.2" fill="#FFFFFF" stroke="{escape(self.style.accent_color)}" stroke-width="0.8"/>')
-            out.append(f'<path d="M{qr_x+1.6:.2f} 4.6h3.2v3.2h-3.2z M{qr_x+qr_size-4.8:.2f} 4.6h3.2v3.2h-3.2z M{qr_x+1.6:.2f} {qr_size-1.8:.2f}h3.2v3.2h-3.2z M{qr_x+5.6:.2f} 9h2v2h-2z M{qr_x+8.5:.2f} 7.8h1.8v1.8h-1.8z M{qr_x+5.4:.2f} 12h1.8v1.8h-1.8z" fill="#111827"/>')
-            out.append(f'<text x="{qr_x+qr_size/2:.2f}" y="{qr_size+7.0:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="2.7" font-weight="bold" fill="{escape(self.style.accent_color)}">QR</text>')
-
-        out.append(f'<rect x="{badge_x:.2f}" y="{header-8:.2f}" width="{badge_w:.2f}" height="7" rx="2.5" fill="{escape(self.style.accent_color)}"/>')
-        out.append(f'<text x="{badge_x+badge_w/2:.2f}" y="{header-3.2:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="4.0" font-weight="900" fill="#FFFFFF">CARTÓN</text>')
-        out.append(f'<text x="{badge_x+badge_w/2:.2f}" y="{header-0.8:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="9.8" font-weight="900" fill="{escape(self.style.number_color)}">{card_number}</text>')
+            out.append(f'<text x="{27*unit:.2f}" y="{19*unit:.2f}" font-family="{font},Arial,sans-serif" font-size="{fitted(tag,5.8,brand_end-27*unit):.2f}" font-weight="bold" fill="#1764B0">{escape(tag)}</text>')
+        badge_x = width - 77*unit
+        badge_w = 71*unit
+        out.append(f'<rect x="{badge_x:.2f}" y="{4*unit:.2f}" width="{badge_w:.2f}" height="{16*unit:.2f}" rx="{3*unit:.2f}" fill="{escape(self.style.accent_color)}"/>')
+        out.append(f'<text x="{badge_x+4*unit:.2f}" y="{13.5*unit:.2f}" font-family="{font},Arial,sans-serif" font-size="{5.5*unit:.2f}" font-weight="900" fill="#FFFFFF">CARTÓN</text>')
+        out.append(f'<text x="{badge_x+badge_w-3*unit:.2f}" y="{15.8*unit:.2f}" text-anchor="end" font-family="{font},Arial,sans-serif" font-size="{fitted(card_number,12,40*unit):.2f}" font-weight="900" fill="#171B2B">{card_number}</text>')
 
         for row in range(3):
             for column in range(9):
-                cx = column * (cell_w + gap_x)
+                cx = pad + column * (cell_w + gap_x)
                 cy = grid_top + row * (cell_h + gap_y)
                 value = card.grid[row][column]
+                fill = self.style.background_color if value is not None else self.style.empty_cell_color if (row+column)%2==0 else "#EEF8FF"
+                out.append(f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cell_w:.2f}" height="{cell_h:.2f}" rx="{1.7*unit:.2f}" fill="{escape(fill)}" stroke="{escape(self.style.border_color)}" stroke-width="{.65*unit:.2f}" class="number-cell"/>')
                 if value is not None:
-                    fill = self.style.background_color
-                elif (row + column) % 2 == 0:
-                    fill = self.style.empty_cell_color
-                else:
-                    fill = "#EEF8FF"
-                out.append(f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cell_w:.2f}" height="{cell_h:.2f}" rx="2.2" fill="{escape(fill)}" stroke="{escape(self.style.accent_color)}" stroke-width="0.55"/>')
-                if value is not None:
-                    out.append(f'<text x="{cx+cell_w/2:.2f}" y="{cy+cell_h*.68:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{number_size:.1f}" font-weight="900" fill="{escape(self.style.number_color)}">{value}</text>')
-                elif (row + column) % 3 == 1:
-                    out.append(f'<text x="{cx+cell_w/2:.2f}" y="{cy+cell_h*.68:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{number_size:.1f}" fill="{escape(self.style.accent_color)}">★</text>')
+                    out.append(f'<text x="{cx+cell_w/2:.2f}" y="{cy+cell_h/2+number_size*.32:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{number_size:.2f}" font-weight="900" fill="{escape(self.style.number_color)}">{value}</text>')
+
+        if qr_size:
+            out.extend(self._render_qr(card, qr_x, qr_y, qr_size))
 
         if self.style.show_footer:
-            out.append(f'<rect x="3" y="{height-footer:.2f}" width="{width-6:.2f}" height="{max(1,footer-1):.2f}" rx="3" fill="#F7FBFF" opacity="0.98"/>')
-            out.append(f'<text x="8" y="{height-3:.2f}" font-family="{font},Arial,sans-serif" font-size="4.1" font-weight="900" fill="#1764B0">SERIE {series}</text>')
-            out.append(f'<text x="{width/2:.2f}" y="{height-3:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="3.8" font-weight="bold" fill="#1764B0">{escape(self.style.footer_text)}</text>')
+            out.append(f'<rect x="{pad:.2f}" y="{height-footer:.2f}" width="{width-2*pad:.2f}" height="{footer-pad/2:.2f}" rx="{2*unit:.2f}" fill="#F7FBFF"/>')
+            text_y = height-footer+6.3*unit if self.style.show_serial else height-5*unit
+            out.append(f'<text x="{pad+2*unit:.2f}" y="{text_y:.2f}" font-family="{font},Arial,sans-serif" font-size="{6.2*unit:.2f}" font-weight="900" fill="#1764B0">SERIE {series}</text>')
+            out.append(f'<text x="{width-pad-2*unit:.2f}" y="{text_y:.2f}" text-anchor="end" font-family="{font},Arial,sans-serif" font-size="{fitted(self.style.footer_text,5.5,width-73*unit):.2f}" font-weight="bold" fill="#1764B0">{escape(self.style.footer_text)}</text>')
+            if self.style.show_serial:
+                out.append(f'<text x="{pad+3*unit:.2f}" y="{height-3.9*unit:.2f}" font-family="{font},Arial,sans-serif" font-size="{5.5*unit:.2f}" fill="{escape(self.style.accent_color)}">★</text>')
         if self.style.show_serial:
-            out.append(f'<text x="{width-5:.2f}" y="{height-3:.2f}" text-anchor="end" font-family="{font},Arial,sans-serif" font-size="3.2" fill="#1764B0">ID: {serial}</text>')
+            out.append(f'<text x="{width/2:.2f}" y="{height-3.0*unit:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{7.6*unit:.2f}" font-weight="bold" fill="#1764B0">ID: {serial}</text>')
         out.append('</g>')
         return '\n'.join(out)
