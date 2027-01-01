@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: [main, feature/windows-installer]
+    branches: [main, feature/windows-installer, fix/a4-print-submission-dec31]
   workflow_dispatch:
 
 permissions:
