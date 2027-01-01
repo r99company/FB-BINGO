@@ -136,7 +136,8 @@ def test_real_qt_pdf_for_three_persisted_series(monkeypatch, loaded_widget, tmp_
             expected = Counter({serial: 2 for serial in expected})
         assert rendered_serials[index] == expected
         pdf_text = document.getAllText(index).text()
-        assert all(serial in pdf_text for serial in expected)
+        missing = [serial for serial in expected if serial not in pdf_text]
+        assert not missing, f"Missing expected serials on PDF page {index + 1}: {missing!r}; extracted text={pdf_text!r}"
     document.close()
 
 
@@ -269,7 +270,8 @@ def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widge
         assert doc.pageCount() == 4
         texts = [doc.getAllText(page).text() for page in range(4)]
         assert texts[:2] == texts[2:]
-        assert all(serial in "".join(texts[:2]) for serial in expected)
+        missing = [serial for serial in expected if serial not in "".join(texts[:2])]
+        assert not missing, f"Missing serials in repeated PDF: {missing!r}; extracted pages={texts[:2]!r}"
         outputs.append(texts)
         doc.close()
     assert outputs[0] == outputs[1]
