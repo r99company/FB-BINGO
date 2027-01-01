@@ -40,12 +40,12 @@ class ModernA4SvgRenderer:
         parts.append('</svg>')
         return '\n'.join(parts)
 
-    def render_card(self, card: BingoCard, *, width: float = 180.0, height: float = 82.0) -> str:
+    def render_card(self, card: BingoCard, *, width: float = 180.0, height: float = 82.0, called_numbers: frozenset[int] | None = None) -> str:
         parts = [
             '<svg xmlns="http://www.w3.org/2000/svg" '
             f'width="{width:.2f}mm" height="{height:.2f}mm" viewBox="0 0 {width:.2f} {height:.2f}">',
             f'<rect width="100%" height="100%" fill="{escape(self.style.background_color)}"/>',
-            self._card(card, 0, 0, width, height),
+            self._card(card, 0, 0, width, height, called_numbers=called_numbers),
             '</svg>',
         ]
         return '\n'.join(parts)
@@ -75,7 +75,7 @@ class ModernA4SvgRenderer:
     def _render_qr(self, card: BingoCard, qr_x: float, qr_y: float, qr_size: float) -> list[str]:
         return render_qr_svg(self.style.portal_base_url, card.serial, qr_x, qr_y, qr_size)
 
-    def _card(self, card: BingoCard, x: float, y: float, width: float, height: float) -> str:
+    def _card(self, card: BingoCard, x: float, y: float, width: float, height: float, *, called_numbers: frozenset[int] | None = None) -> str:
         # Express decoration and type in scalable physical points. No grid cell
         # touches the trim, and the footer / header / QR never compete with it.
         unit = min(width / 274.96, height / 128.98)
@@ -136,7 +136,16 @@ class ModernA4SvgRenderer:
                 fill = self.style.background_color if value is not None else self.style.empty_cell_color if (row+column)%2==0 else "#EEF8FF"
                 out.append(f'<rect x="{cx:.2f}" y="{cy:.2f}" width="{cell_w:.2f}" height="{cell_h:.2f}" rx="{1.7*unit:.2f}" fill="{escape(fill)}" stroke="{escape(self.style.border_color)}" stroke-width="{.65*unit:.2f}" class="number-cell"/>')
                 if value is not None:
+                    # Verification only: keep the original cell, text coordinates,
+                    # colours and QR. Add a translucent dauber mark behind the number.
+                    if called_numbers is not None and value in called_numbers:
+                        radius = min(cell_w, cell_h) * .46
+                        out.append(f'<circle class="called-number" data-row="{row}" data-column="{column}" cx="{cx+cell_w/2:.2f}" cy="{cy+cell_h/2:.2f}" r="{radius:.2f}" fill="#F9A8D4" stroke="#B91C70" stroke-width="{.75*unit:.2f}"/>')
                     out.append(f'<text x="{cx+cell_w/2:.2f}" y="{cy+cell_h/2+number_size*.32:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{number_size:.2f}" font-weight="900" fill="{escape(self.style.number_color)}">{value}</text>')
+
+            if called_numbers is not None and all(value is None or value in called_numbers for value in card.grid[row]):
+                ry = grid_top + row * (cell_h + gap_y)
+                out.append(f'<rect class="line-row-highlight" x="{pad-.5*unit:.2f}" y="{ry-.5*unit:.2f}" width="{grid_right-pad+unit:.2f}" height="{cell_h+unit:.2f}" rx="{2*unit:.2f}" fill="none" stroke="#16856E" stroke-width="{1.1*unit:.2f}"/>')
 
         if qr_size:
             out.append(f'<rect class="qr-panel" x="{panel_x:.2f}" y="{grid_top:.2f}" width="{panel_width:.2f}" height="{grid_bottom-grid_top:.2f}" rx="{1.7*unit:.2f}" fill="#FFFFFF" stroke="{escape(self.style.border_color)}" stroke-width="{.65*unit:.2f}"/>')
