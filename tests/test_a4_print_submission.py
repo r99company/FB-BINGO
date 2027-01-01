@@ -347,3 +347,40 @@ def test_duplicate_mode_default_preview_svg_export_and_capacity(monkeypatch, loa
     assert "1,250 hojas" in large.pages_label.text()
     assert "15,000 físicos" in large.pages_label.text()
     large.close()
+
+
+def test_windows_print_font_fallback_uses_installed_files(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.printing import qt_page
+
+    font_dir = tmp_path / "Fonts"
+    font_dir.mkdir()
+    (font_dir / "arial.ttf").touch()
+    (font_dir / "arialbd.ttf").touch()
+    calls = []
+
+    class FontDatabase:
+        @staticmethod
+        def hasFamily(name):
+            return bool(calls)
+
+        @staticmethod
+        def addApplicationFont(filename):
+            calls.append(filename)
+            return 0
+
+    monkeypatch.setattr(qt_page, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("WINDIR", str(tmp_path))
+    monkeypatch.setattr(qt_page, "QFontDatabase", FontDatabase)
+    qt_page.prepare_print_fonts()
+    assert calls == [str(font_dir / "arial.ttf"), str(font_dir / "arialbd.ttf")]
+    qt_page.prepare_print_fonts()
+    assert len(calls) == 2
+
+    # If neither the platform database nor the installed files supply Arial,
+    # abort before exporting instead of silently producing box glyphs.
+    calls.clear()
+    (font_dir / "arial.ttf").unlink()
+    (font_dir / "arialbd.ttf").unlink()
+    with pytest.raises(RuntimeError, match="Arial"):
+        qt_page.prepare_print_fonts()
