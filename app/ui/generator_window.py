@@ -99,7 +99,7 @@ class GeneratorWidget(QWidget):
 
         self.range_label = QLabel(); self.range_label.setObjectName("Muted")
         self.cards_label = QLabel(); self.cards_label.setObjectName("Muted")
-        self.pages_label = QLabel(); self.pages_label.setObjectName("Muted")
+        self.pages_label = QLabel(); self.pages_label.setObjectName("Muted"); self.pages_label.setWordWrap(True)
         form.addRow("Comenzar desde cartón", self.start_card)
         form.addRow("Cantidad de series", self.series_count)
         form.addRow("Modelo", self.model)
@@ -137,14 +137,16 @@ class GeneratorWidget(QWidget):
         save_url.clicked.connect(self._save_portal_qr)
         advanced_form.addRow("Portal QR", self.portal_url)
         advanced_form.addRow(save_url)
-        self.duplicate_column = QCheckBox("Repetir la serie a ambos lados del A4")
-        self.duplicate_column.setChecked(False)
+        self.duplicate_column = QCheckBox("Dos columnas iguales (6 únicos / 12 físicos)")
+        self.duplicate_column.setToolTip("Activado: copia idéntica de cada cartón a la derecha. Desactivado: hasta 12 cartones distintos por hoja.")
+        self.duplicate_column.setChecked(True)
         self.duplicate_column.toggled.connect(self._on_print_layout_changed)
+        form.insertRow(6, "Distribución A4", self.duplicate_column)
         self.logo = QLabel("Sin logo seleccionado"); self.logo.setObjectName("Muted"); self.logo.setWordWrap(True)
         logo_button = QPushButton("SELECCIONAR LOGO"); logo_button.setObjectName("Secondary"); logo_button.clicked.connect(self._choose_logo)
         advanced_form.addRow("Color espacios", self.empty_color); advanced_form.addRow("Color principal", self.accent_color)
         advanced_form.addRow("Color secundario", self.secondary_color); advanced_form.addRow("QR", self.qr)
-        advanced_form.addRow("A4", self.duplicate_column); advanced_form.addRow(self.logo, logo_button)
+        advanced_form.addRow(self.logo, logo_button)
         advanced.setVisible(False); advanced_toggle.toggled.connect(advanced.setVisible); form.addRow(advanced)
 
         layout.addWidget(controls)
@@ -188,7 +190,10 @@ class GeneratorWidget(QWidget):
         self.range_label.setText(f"{start:,} – {end:,}")
         self.cards_label.setText(f"{count:,} ({series:,} series × 6)")
         pages = series if self.duplicate_column.isChecked() else (series + 1) // 2
-        self.pages_label.setText(f"{pages:,} hojas por copia · {6 if self.duplicate_column.isChecked() else 12} cartones únicos/hoja máx.")
+        duplicate = self.duplicate_column.isChecked()
+        physical = count * (2 if duplicate else 1)
+        per_sheet = "6 únicos / 12 físicos" if duplicate else "Hasta 12 distintos"
+        self.pages_label.setText(f"{pages:,} hojas por copia · {physical:,} físicos\n{per_sheet} por hoja")
 
     def _on_print_layout_changed(self) -> None:
         self._update_range_label()
@@ -305,7 +310,7 @@ class GeneratorWidget(QWidget):
         try:
             start, _, count = self._requested_range()
             if self._loaded_start_card != start or self._loaded_card_count != count: raise ValueError("Primero pulsa CARGAR / GENERAR SERIES para ese rango")
-            self._render_preview(); self.preview_label.setText("Vista previa de la primera hoja A4.")
+            self._render_preview(); self.preview_label.setText("Vista previa de la primera hoja A4 · " + ("6 cartones repetidos en dos columnas." if self.duplicate_column.isChecked() else "Hasta 12 cartones distintos."))
         except (ValueError, OSError) as exc: QMessageBox.warning(self, "Error de vista previa", str(exc))
 
     def print_a4(self) -> None:
@@ -387,7 +392,7 @@ class GeneratorWidget(QWidget):
                 status = "EXPORTACIÓN PDF FINALIZADA"
             else:
                 status = "TRABAJO DE IMPRESIÓN ENVIADO"
-            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones únicos · {copies:,} copia(s). Los cartones quedan disponibles para futuras reimpresiones.")
+            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones únicos · {count * (2 if duplicate else 1) * copies:,} físicos · {copies:,} copia(s). Los cartones quedan disponibles para futuras reimpresiones.")
         except (ValueError, OSError, RuntimeError, KeyError) as exc:
             if progress is not None:
                 progress.close()
