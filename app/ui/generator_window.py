@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 from app.cards import BingoCard, CardModel
 from app.database import SQLiteSeriesRepository
 from app.printing import A4SvgRenderer, PrintStyle
-from app.printing.qt_page import paint_svg_page
+from app.printing.qt_page import paint_svg_page, prepare_print_fonts
+from app.printing.qr import load_portal_url, save_portal_url
 from app.production import DuplicateProductionError, ProductionService
 from app.settings.paths import database_path
 
@@ -98,7 +99,7 @@ class GeneratorWidget(QWidget):
 
         self.range_label = QLabel(); self.range_label.setObjectName("Muted")
         self.cards_label = QLabel(); self.cards_label.setObjectName("Muted")
-        self.pages_label = QLabel(); self.pages_label.setObjectName("Muted")
+        self.pages_label = QLabel(); self.pages_label.setObjectName("Muted"); self.pages_label.setWordWrap(True)
         form.addRow("Comenzar desde cartón", self.start_card)
         form.addRow("Cantidad de series", self.series_count)
         form.addRow("Modelo", self.model)
@@ -128,15 +129,24 @@ class GeneratorWidget(QWidget):
         self.empty_color = QLineEdit("#F7DDE7")
         self.accent_color = QLineEdit("#FF4FA3")
         self.secondary_color = QLineEdit("#8FD9FF")
-        self.qr = QComboBox(); self.qr.addItem("SIN QR — sin zona reservada", False); self.qr.addItem("CON QR — reservar zona", True); self.qr.setCurrentIndex(1)
-        self.duplicate_column = QCheckBox("Repetir la serie a ambos lados del A4")
-        self.duplicate_column.setChecked(False)
+        self.qr = QComboBox(); self.qr.addItem("SIN QR — sin zona reservada", False); self.qr.addItem("CON QR — consulta de cartón", True); self.qr.setCurrentIndex(1)
+        self.portal_url = QLineEdit(load_portal_url())
+        self.portal_url.setPlaceholderText("https://mi-portal.example/")
+        self.portal_url.setToolTip("URL HTTPS de consulta. Cada cartón agrega su serial completo; no acredita compra.")
+        save_url = QPushButton("GUARDAR URL QR")
+        save_url.clicked.connect(self._save_portal_qr)
+        advanced_form.addRow("Portal QR", self.portal_url)
+        advanced_form.addRow(save_url)
+        self.duplicate_column = QCheckBox("Dos columnas iguales (6 únicos / 12 físicos)")
+        self.duplicate_column.setToolTip("Activado: copia idéntica de cada cartón a la derecha. Desactivado: hasta 12 cartones distintos por hoja.")
+        self.duplicate_column.setChecked(True)
         self.duplicate_column.toggled.connect(self._on_print_layout_changed)
+        form.insertRow(6, "Distribución A4", self.duplicate_column)
         self.logo = QLabel("Sin logo seleccionado"); self.logo.setObjectName("Muted"); self.logo.setWordWrap(True)
         logo_button = QPushButton("SELECCIONAR LOGO"); logo_button.setObjectName("Secondary"); logo_button.clicked.connect(self._choose_logo)
         advanced_form.addRow("Color espacios", self.empty_color); advanced_form.addRow("Color principal", self.accent_color)
         advanced_form.addRow("Color secundario", self.secondary_color); advanced_form.addRow("QR", self.qr)
-        advanced_form.addRow("A4", self.duplicate_column); advanced_form.addRow(self.logo, logo_button)
+        advanced_form.addRow(self.logo, logo_button)
         advanced.setVisible(False); advanced_toggle.toggled.connect(advanced.setVisible); form.addRow(advanced)
 
         layout.addWidget(controls)
@@ -180,7 +190,10 @@ class GeneratorWidget(QWidget):
         self.range_label.setText(f"{start:,} – {end:,}")
         self.cards_label.setText(f"{count:,} ({series:,} series × 6)")
         pages = series if self.duplicate_column.isChecked() else (series + 1) // 2
-        self.pages_label.setText(f"{pages:,} hojas por copia · {6 if self.duplicate_column.isChecked() else 12} cartones únicos/hoja máx.")
+        duplicate = self.duplicate_column.isChecked()
+        physical = count * (2 if duplicate else 1)
+        per_sheet = "6 únicos / 12 físicos" if duplicate else "Hasta 12 distintos"
+        self.pages_label.setText(f"{pages:,} hojas por copia · {physical:,} físicos\n{per_sheet} por hoja")
 
     def _on_print_layout_changed(self) -> None:
         self._update_range_label()
@@ -194,8 +207,17 @@ class GeneratorWidget(QWidget):
             self._logo_path = path; self.logo.setText(Path(path).name)
             if self._cards: self._render_preview()
 
+    def _save_portal_qr(self):
+        try:
+            save_portal_url(self.portal_url.text())
+            if self._cards:
+                self._render_preview()
+            self.preview_label.setText("URL QR guardada; los cartones conservan sus números y seriales.")
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Portal QR", str(exc))
+
     def _style(self) -> PrintStyle:
-        return PrintStyle(empty_cell_color=self.empty_color.text().strip() or "#F7DDE7", accent_color=self.accent_color.text().strip() or "#FF4FA3", secondary_accent_color=self.secondary_color.text().strip() or "#8FD9FF", logo_path=self._logo_path, show_model=False, show_serial=True, show_qr_zone=bool(self.qr.currentData()))
+        return PrintStyle(empty_cell_color=self.empty_color.text().strip() or "#F7DDE7", accent_color=self.accent_color.text().strip() or "#FF4FA3", secondary_accent_color=self.secondary_color.text().strip() or "#8FD9FF", logo_path=self._logo_path, show_model=False, show_serial=True, show_qr_zone=bool(self.qr.currentData()), portal_base_url=load_portal_url())
 
     def _requested_range(self) -> tuple[int, int, int]:
         start = self.start_card.value(); count = self.series_count.value() * 6; end = start + count - 1
@@ -288,7 +310,7 @@ class GeneratorWidget(QWidget):
         try:
             start, _, count = self._requested_range()
             if self._loaded_start_card != start or self._loaded_card_count != count: raise ValueError("Primero pulsa CARGAR / GENERAR SERIES para ese rango")
-            self._render_preview(); self.preview_label.setText("Vista previa de la primera hoja A4.")
+            self._render_preview(); self.preview_label.setText("Vista previa de la primera hoja A4 · " + ("6 cartones repetidos en dos columnas." if self.duplicate_column.isChecked() else "Hasta 12 cartones distintos."))
         except (ValueError, OSError) as exc: QMessageBox.warning(self, "Error de vista previa", str(exc))
 
     def print_a4(self) -> None:
@@ -319,6 +341,11 @@ class GeneratorWidget(QWidget):
                 raise RuntimeError("Selecciona una impresora o destino PDF válido")
             if printer.pageLayout().pageSize().id() != QPageSize.PageSizeId.A4:
                 raise ValueError("Selecciona papel A4 (210 × 297 mm) en el diálogo de impresión")
+            prepare_print_fonts()
+            if printer.outputFormat() == QPrinter.OutputFormat.PdfFormat:
+                # Selecting PDF switches the print engine. Enable embedding on
+                # the final engine to preserve selectable serials and numbers.
+                printer.setFontEmbeddingEnabled(True)
             # Snapshot the selection and style; printing never writes to the database.
             cards = self._cards
             duplicate = self.duplicate_column.isChecked()
@@ -370,7 +397,7 @@ class GeneratorWidget(QWidget):
                 status = "EXPORTACIÓN PDF FINALIZADA"
             else:
                 status = "TRABAJO DE IMPRESIÓN ENVIADO"
-            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones únicos · {copies:,} copia(s). Los cartones quedan disponibles para futuras reimpresiones.")
+            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones únicos · {count * (2 if duplicate else 1) * copies:,} físicos · {copies:,} copia(s). Los cartones quedan disponibles para futuras reimpresiones.")
         except (ValueError, OSError, RuntimeError, KeyError) as exc:
             if progress is not None:
                 progress.close()

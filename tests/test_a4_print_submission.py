@@ -250,10 +250,16 @@ def test_native_submission_and_failures(monkeypatch, loaded_widget, scenario, ex
     assert "IMPRESIÓN COMPLETADA" not in widget.preview_label.text()
 
 
-def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widget, tmp_path):
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widget, tmp_path, duplicate):
     widget, warnings = loaded_widget
-    assert not widget.duplicate_column.isChecked()
-    assert "2 hojas" in widget.pages_label.text()
+    assert widget.duplicate_column.isChecked()
+    assert "3 hojas" in widget.pages_label.text()
+    assert "36 físicos" in widget.pages_label.text()
+    widget.duplicate_column.setChecked(duplicate)
+    pages_per_copy = 3 if duplicate else 2
+    assert f"{pages_per_copy} hojas" in widget.pages_label.text()
+    assert f"{36 if duplicate else 18} físicos" in widget.pages_label.text()
     expected = [c.serial for c in widget._cards]
     outputs = []
     for index in range(2):
@@ -267,11 +273,11 @@ def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widge
         _click_print(widget)
         doc = QPdfDocument()
         assert doc.load(str(output)) == QPdfDocument.Error.None_
-        assert doc.pageCount() == 4
-        texts = [doc.getAllText(page).text() for page in range(4)]
-        assert texts[:2] == texts[2:]
-        missing = [serial for serial in expected if serial not in "".join(texts[:2])]
-        assert not missing, f"Missing serials in repeated PDF: {missing!r}; extracted pages={texts[:2]!r}"
+        assert doc.pageCount() == 2 * pages_per_copy
+        texts = [doc.getAllText(page).text() for page in range(2 * pages_per_copy)]
+        assert texts[:pages_per_copy] == texts[pages_per_copy:]
+        missing = [serial for serial in expected if serial not in "".join(texts[:pages_per_copy])]
+        assert not missing, f"Missing serials in repeated PDF: {missing!r}; extracted pages={texts[:pages_per_copy]!r}"
         outputs.append(texts)
         doc.close()
     assert outputs[0] == outputs[1]
@@ -299,3 +305,82 @@ def test_cancel_mid_job(monkeypatch, loaded_widget, tmp_path):
     assert "IMPRESIÓN CANCELADA" in widget.preview_label.text()
     assert not widget._printing
     assert warnings == []
+
+def test_duplicate_mode_default_preview_svg_export_and_capacity(monkeypatch, loaded_widget, tmp_path):
+    widget, warnings = loaded_widget
+    from xml.etree import ElementTree as ET
+    from app.printing.qr import save_portal_url
+    monkeypatch.setattr("app.printing.qr._config_path", lambda: tmp_path / "portal.txt")
+    save_portal_url("https://example.com/consulta")
+    widget.preview_a4()
+    assert widget.duplicate_column.isChecked()
+    cards = ET.fromstring(widget._svg).findall("{http://www.w3.org/2000/svg}g")
+    assert len(cards) == 12
+    for left, right in zip(cards[::2], cards[1::2]):
+        assert left.attrib["transform"] != right.attrib["transform"]
+        # All children, including numbers, serial text and real QR path, match.
+        assert [ET.tostring(c) for c in left] == [ET.tostring(c) for c in right]
+        assert any(c.attrib.get("class") == "qr-code" for c in left)
+    default = Counter(re.findall(r"\b\d{4}-\d{6}\b", widget._svg))
+    assert default == Counter({c.serial: 2 for c in widget._cards[:6]})
+    widget.preview_a4()
+    assert "6 cartones repetidos" in widget.preview_label.text()
+    output = tmp_path / "first-sheet.svg"
+    monkeypatch.setattr(generator_window.QFileDialog, "getSaveFileName",
+                        lambda *args: (str(output), "SVG"))
+    widget.save_a4()
+    assert output.read_text(encoding="utf-8") == widget._svg
+    widget.duplicate_column.setChecked(False)
+    assert Counter(re.findall(r"\b\d{4}-\d{6}\b", widget._svg)) == Counter(
+        {c.serial: 1 for c in widget._cards[:12]})
+    widget.save_a4()
+    assert output.read_text(encoding="utf-8") == widget._svg
+    widget.duplicate_column.setChecked(True)
+    assert Counter(re.findall(r"\b\d{4}-\d{6}\b", widget._svg)) == default
+    assert warnings == []
+
+    large = generator_window.GeneratorWidget(widget.repository, max_cards=30_000)
+    large.series_count.setValue(2500)
+    assert "2,500 hojas" in large.pages_label.text()
+    assert "30,000 físicos" in large.pages_label.text()
+    large.duplicate_column.setChecked(False)
+    assert "1,250 hojas" in large.pages_label.text()
+    assert "15,000 físicos" in large.pages_label.text()
+    large.close()
+
+
+def test_windows_print_font_fallback_uses_installed_files(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.printing import qt_page
+
+    font_dir = tmp_path / "Fonts"
+    font_dir.mkdir()
+    (font_dir / "arial.ttf").touch()
+    (font_dir / "arialbd.ttf").touch()
+    calls = []
+
+    class FontDatabase:
+        @staticmethod
+        def hasFamily(name):
+            return bool(calls)
+
+        @staticmethod
+        def addApplicationFont(filename):
+            calls.append(filename)
+            return 0
+
+    monkeypatch.setattr(qt_page, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("WINDIR", str(tmp_path))
+    monkeypatch.setattr(qt_page, "QFontDatabase", FontDatabase)
+    qt_page.prepare_print_fonts()
+    assert calls == [str(font_dir / "arial.ttf"), str(font_dir / "arialbd.ttf")]
+    qt_page.prepare_print_fonts()
+    assert len(calls) == 2
+
+    # If neither the platform database nor the installed files supply Arial,
+    # abort before exporting instead of silently producing box glyphs.
+    calls.clear()
+    (font_dir / "arial.ttf").unlink()
+    (font_dir / "arialbd.ttf").unlink()
+    with pytest.raises(RuntimeError, match="Arial"):
+        qt_page.prepare_print_fonts()

@@ -1,15 +1,36 @@
 """Paint generated Bingo SVG shapes with native Qt text instead of glyph outlines."""
 from __future__ import annotations
 
+import os
 import re
+import sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from PySide6.QtCore import QByteArray, QPointF, QRectF
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
 _NS = '{http://www.w3.org/2000/svg}'
 ET.register_namespace('', _NS[1:-1])
 _TRANSLATE = re.compile(r'translate\(\s*([-\d.]+)[,\s]+([-\d.]+)\s*\)')
+
+def prepare_print_fonts() -> None:
+    """Ensure installed Windows fonts are also visible to Qt's headless backend.
+
+    Qt 6.8 Windows offscreen uses FreeType and may start with an empty font
+    directory (Qt wheels ship no standard fonts). Register real installed
+    font files, not in-memory fonts or last-resort glyphs: PDF embedding
+    requires a physical font face. Native Windows normally already sees Arial.
+    """
+    if sys.platform != "win32" or QFontDatabase.hasFamily("Arial"):
+        return
+    fonts_dir = Path(os.environ.get("WINDIR", os.environ.get("SystemRoot", r"C:\Windows"))) / "Fonts"
+    for name in ("arial.ttf", "arialbd.ttf", "arialbi.ttf", "ariali.ttf", "ariblk.ttf"):
+        font_file = fonts_dir / name
+        if font_file.is_file():
+            QFontDatabase.addApplicationFont(str(font_file))
+    if not QFontDatabase.hasFamily("Arial"):
+        raise RuntimeError("No se encontró la fuente Arial de Windows para imprimir cartones")
 
 
 def paint_svg_page(svg: str, painter: QPainter, renderer_type=QSvgRenderer) -> None:
@@ -60,7 +81,7 @@ def paint_svg_page(svg: str, painter: QPainter, renderer_type=QSvgRenderer) -> N
                 family,size,weight = key
                 font = QFont(); font.setFamilies([a.strip() for a in family.split(',')]); font.setPixelSize(round(float(size)*10))
                 font.setWeight(QFont.Weight.Black if weight == '900' else QFont.Weight.Bold if weight in ('bold','700','800') else QFont.Weight.Normal)
-                fonts[key] = font, QFontMetricsF(font)
+                fonts[key] = font, QFontMetricsF(font, painter.device())
             font, metrics = fonts[key]
             x = (gx + float(style['x']))*10; y = (gy + float(style['y']))*10
             anchor = style.get('text-anchor')

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from functools import lru_cache
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -13,6 +14,7 @@ from app.cards import BingoCard, CardModel
 from app.cards.generator import SeriesGenerator
 from app.printing import A4PrintLayout, A4SvgRenderer, PrintStyle
 from app.settings.paths import application_data_dir
+from app.printing.qr import load_portal_url
 
 SECTIONS = ("General", "Colores", "Logo", "Numeración", "QR y Seguridad", "Texto inferior", "Tamaño", "Vista previa")
 
@@ -122,7 +124,7 @@ class DesignerWindow(QWidget):
         l.addWidget(self.show_serial); self._row(l, "Formato", self.number_format); self._row(l, "Número de ejemplo", self.preview_number); l.addStretch()
 
     def _qr(self, p):
-        l = self._title(p, "QR Y SEGURIDAD"); self.show_qr = QCheckBox("Reservar espacio para QR"); self.show_qr.setChecked(True); self.security = QCheckBox("Mostrar ID de seguridad discreto"); self.security.setChecked(True)
+        l = self._title(p, "QR Y SEGURIDAD"); self.show_qr = QCheckBox("Mostrar código QR de consulta (URL en Generador)"); self.show_qr.setChecked(True); self.security = QCheckBox("Mostrar ID de seguridad discreto"); self.security.setChecked(True)
         self.show_qr.toggled.connect(self._preview); self.security.toggled.connect(self._preview); l.addWidget(self.show_qr); l.addWidget(self.security)
         x = QLabel("El modelo A/B queda interno para verificación y nunca se imprime."); x.setObjectName("Muted"); x.setWordWrap(True); l.addWidget(x); l.addStretch()
 
@@ -161,7 +163,7 @@ class DesignerWindow(QWidget):
         )
 
     def _style(self):
-        return PrintStyle(background_color=self.bg.text() or "#FFFFFF", empty_cell_color=self.empty.text() or "#F7DDE7", number_color=self.number.text() or "#171B2B", border_color=self.border.text() or "#8FD9FF", accent_color=self.accent.text() or "#FF4FA3", secondary_accent_color=self.secondary.text() or "#8FD9FF", logo_path=self.logo_path.text() or None, show_model=False, show_serial=self.show_serial.isChecked(), show_qr_zone=self.show_qr.isChecked(), brand_title=self.title_text.text() or "FB-BINGO", brand_tagline=self.tagline_text.text() or "¡LA DIVERSIÓN QUE NOS UNE!", footer_text=self.footer_text.text() or "BINGO DE 90 BOLAS · JUEGA · DIVIÉRTETE · GANA", show_footer=self.show_footer.isChecked(), show_tagline=self.show_tagline.isChecked(), font_family=self.font.currentText() or "Arial", number_font_size=float(self.font_size.value() or 18))
+        return PrintStyle(background_color=self.bg.text() or "#FFFFFF", empty_cell_color=self.empty.text() or "#F7DDE7", number_color=self.number.text() or "#171B2B", border_color=self.border.text() or "#8FD9FF", accent_color=self.accent.text() or "#FF4FA3", secondary_accent_color=self.secondary.text() or "#8FD9FF", logo_path=self.logo_path.text() or None, show_model=False, show_serial=self.show_serial.isChecked(), show_qr_zone=self.show_qr.isChecked(), portal_base_url=load_portal_url(), brand_title=self.title_text.text() or "FB-BINGO", brand_tagline=self.tagline_text.text() or "¡LA DIVERSIÓN QUE NOS UNE!", footer_text=self.footer_text.text() or "BINGO DE 90 BOLAS · JUEGA · DIVIÉRTETE · GANA", show_footer=self.show_footer.isChecked(), show_tagline=self.show_tagline.isChecked(), font_family=self.font.currentText() or "Arial", number_font_size=float(self.font_size.value() or 18))
 
     def _layout(self):
         return A4PrintLayout(card_width_mm=self.width.value(), card_height_mm=self.height.value())
@@ -190,11 +192,15 @@ class DesignerWindow(QWidget):
                     expected = [f"{series_id}-{n:06d}" for n in range(start, start + 6)]
                     if [c.serial for c in candidate.cards] == expected and all(c.model is model for c in candidate.cards):
                         series = candidate
-            origin = "Serie guardada" if series is not None else "Muestra sin guardar"
+            persisted = series is not None
+            origin = "Serie guardada" if persisted else "Muestra sin guardar"
             if series is None:
                 series = _provisional_series(model, series_id, start)
             cards = series.cards
-            svg = A4SvgRenderer(layout=self._layout(), style=self._style()).render_columns(cards, cards)
+            style = self._style()
+            if not persisted:
+                style = replace(style, portal_base_url="")
+            svg = A4SvgRenderer(layout=self._layout(), style=style).render_columns(cards, cards)
             self._preview_svg_text = svg
             self.preview_info.setText(f"{origin} {series_id} · A4 · 2 columnas · 6 filas · {self.width.value()} × {self.height.value()} mm")
             self.preview_widget.load(svg.encode("utf-8"))
