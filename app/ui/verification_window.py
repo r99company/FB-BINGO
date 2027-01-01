@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from xml.etree import ElementTree as ET
+from decimal import Decimal, InvalidOperation
 
 from app.cards import BingoCard, CardModel
 from app.printing import A4SvgRenderer, PrintStyle
@@ -18,7 +19,7 @@ except ImportError:  # pragma: no cover
 class VerificationWindow(QWidget):
     """Verificación operativa por número, mostrando el cartón exacto y las bolas jugadas."""
 
-    def __init__(self, card_lookup=None, called_numbers=None, verification_service: VerificationService | None = None, expected_model: CardModel | str | None = None, called_numbers_provider=None, expected_model_provider=None):
+    def __init__(self, card_lookup=None, called_numbers=None, verification_service: VerificationService | None = None, expected_model: CardModel | str | None = None, called_numbers_provider=None, expected_model_provider=None, prizes_provider=None):
         super().__init__()
         self.setWindowTitle("FB-BINGO — Verificación de cartón")
         self.resize(1050, 690)
@@ -27,6 +28,8 @@ class VerificationWindow(QWidget):
         self.called_numbers = called_numbers if called_numbers is not None else set()
         self.called_numbers_provider = called_numbers_provider
         self.expected_model_provider = expected_model_provider
+        self.prizes_provider = prizes_provider
+        self._prizes = {}
         self.verification_service = verification_service
         self.expected_model = expected_model
         self.result: VerificationRecord | None = None
@@ -54,6 +57,7 @@ class VerificationWindow(QWidget):
             QLabel#Result[tone="win"] { background:#134D43; color:#B5FFE2; border:1px solid #55D6A9; }
             QLabel#Result[tone="line"] { background:#49233D; color:#FFD3E7; border:1px solid #FF75BD; }
             QLabel#Result[tone="error"] { background:#482B27; color:#FFD7B5; border:1px solid #E89E73; }
+            QLabel#Payment { font-size:18px; font-weight:900; color:#D8F8FF; background:#183A51; border:1px solid #4D91B5; border-radius:8px; padding:9px; }
             QLabel#PrizeDetail { font-size:14px; font-weight:800; color:#DDE8FF; }
             QSvgWidget { background:#FFFFFF; border:1px solid #3B6C90; border-radius:10px; }
             QProgressBar { background:#071021; border:1px solid #54708F; border-radius:7px; text-align:center; font-weight:bold; min-height:25px; color:#FFFFFF; }
@@ -69,6 +73,8 @@ class VerificationWindow(QWidget):
         self.result_label = QLabel("INGRESE EL NÚMERO DEL CARTÓN"); self.result_label.setObjectName("Result"); self.result_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.result_label.setWordWrap(True)
         self.detail_label = QLabel(""); self.detail_label.setObjectName("Hint"); self.detail_label.setWordWrap(True); self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.prize_detail_label = QLabel(""); self.prize_detail_label.setObjectName("PrizeDetail"); self.prize_detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.prize_detail_label.setWordWrap(True); self.prize_detail_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.payment_label = QLabel("Premio: —"); self.payment_label.setObjectName("Payment"); self.payment_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.payment_label.setWordWrap(True)
+        self.active_prizes_label = QLabel(); self.active_prizes_label.setObjectName("Hint"); self.active_prizes_label.setWordWrap(True)
         self.live_label = QLabel(); self.live_label.setObjectName("Model"); self.live_label.setWordWrap(True)
         self.calls_label = QLabel(); self.calls_label.setObjectName("Hint"); self.calls_label.setWordWrap(True)
         self.hits = QProgressBar(); self.hits.setRange(0, 15); self.hits.setFormat("—   Aciertos del cartón")
@@ -90,11 +96,11 @@ class VerificationWindow(QWidget):
             key.clicked.connect(lambda checked=False, digit=value: self._key(digit)); keypad.addWidget(key, 3, index)
         left.addLayout(keypad); left.addWidget(button)
         clear = QPushButton("LIMPIAR / NUEVO CARTÓN"); clear.setObjectName("Clear"); clear.clicked.connect(self.serial_input.clear); left.addWidget(clear)
-        left.addWidget(self.live_label); left.addWidget(self.calls_label); left.addStretch(1)
+        left.addWidget(self.live_label); left.addWidget(self.calls_label); left.addWidget(self.active_prizes_label); left.addStretch(1)
         body.addWidget(left_panel, 0)
         right = QVBoxLayout(); right.setSpacing(8); body.addLayout(right, 1)
         section = QLabel("02  ·  RESULTADO Y CARTÓN ORIGINAL"); section.setObjectName("Section")
-        right.addWidget(section); right.addWidget(self.result_label); right.addWidget(self.card_preview, 1)
+        right.addWidget(section); right.addWidget(self.result_label); right.addWidget(self.payment_label); right.addWidget(self.card_preview, 1)
         legend = QLabel("● Rosa: número cantado    •    Marco verde: línea completa"); legend.setObjectName("Hint")
         right.addWidget(legend); right.addWidget(self.hits); right.addWidget(self.missing_label); right.addWidget(self.prize_detail_label); right.addWidget(self.detail_label)
         self._update_live(self.called_numbers)
@@ -121,7 +127,7 @@ class VerificationWindow(QWidget):
         self._verified_snapshot = None
         self._clear_card()
         self._set_status(text, tone)
-        self.prize_detail_label.clear(); self.detail_label.clear()
+        self.prize_detail_label.clear(); self.detail_label.clear(); self.payment_label.setText("Premio: —")
         self.hits.reset(); self.hits.setFormat("—   Aciertos del cartón")
         self.missing_label.setText("Los números faltantes aparecerán aquí.")
 
@@ -144,7 +150,11 @@ class VerificationWindow(QWidget):
             self.set_expected_model(self.expected_model_provider())
         self.called_numbers = numbers
         self._update_live(numbers)
-        return frozenset(numbers), self.expected_model
+        self._prizes = dict(self.prizes_provider() or {}) if self.prizes_provider is not None else {}
+        self._update_active_prizes()
+        keys = ("line", "double_line", "bingo", "second_bingo")
+        prize_config = tuple((key, self._prizes.get(key), self._prizes.get(key + "_amount")) for key in keys)
+        return frozenset(numbers), self.expected_model, prize_config
 
     def _refresh_live(self) -> None:
         if not self.isVisible():
@@ -273,7 +283,7 @@ class VerificationWindow(QWidget):
         except Exception:
             self._set_status("NO SE PUDO ACTUALIZAR LA PARTIDA", "error")
             return None
-        called, _ = snapshot
+        called = snapshot[0]
         try:
             if self.verification_service is not None:
                 result = self.verification_service.verify(serial, called, expected_model=self.expected_model)
@@ -303,11 +313,55 @@ class VerificationWindow(QWidget):
     def _present_result(self, bingo: bool, rows: tuple[int, ...], card: BingoCard, called) -> None:
         self._set_status(self._prize_message(bingo, rows, card.serial), "win" if bingo else "line" if rows else "neutral")
         self.prize_detail_label.setText(self._prize_detail(bingo, rows))
+        self.payment_label.setText(self._payment_text(bingo, rows))
         missing = sorted(card.numbers - called)
         self.hits.setValue(len(card.numbers & called))
         self.hits.setFormat("%v / %m   Aciertos del cartón")
         self.missing_label.setText("Faltantes: " + (" · ".join(map(str, missing)) if missing else "Ninguno"))
         self._render_card(card, called)
+
+    @staticmethod
+    def _amount(value) -> str | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            amount = Decimal(str(value))
+            if not amount.is_finite() or amount < 0:
+                return None
+            return f"USD $ {amount:,.2f}"
+        except (InvalidOperation, ValueError):
+            return None
+
+    def _update_active_prizes(self) -> None:
+        labels = (("line", "Línea"), ("double_line", "Doble línea"), ("bingo", "Bingo"), ("second_bingo", "Segundo bingo"))
+        entries = [f"{label}: {self._amount(self._prizes.get(key + '_amount')) or 'sin monto'}"
+                   for key, label in labels if self._prizes.get(key) is True]
+        self.active_prizes_label.setText("Premios activos de esta partida:\n" + "\n".join(entries) if entries else "Premios activos: sin configurar")
+
+    def _payment_text(self, bingo: bool, rows: tuple[int, ...]) -> str:
+        if not bingo and not rows:
+            return "SIN PREMIO · No hay línea ni bingo"
+        matches = []
+        if rows:
+            matches.append(("line", "LÍNEA"))
+        if len(rows) >= 2:
+            matches.append(("double_line", "DOBLE LÍNEA"))
+        if bingo:
+            matches.append(("bingo", "BINGO"))
+            if self._prizes.get("second_bingo") is True:
+                matches.append(("second_bingo", "SEGUNDO BINGO"))
+        entries = []
+        for key, label in reversed(matches):
+            if key not in self._prizes:
+                entries.append(f"{label}: Premio sin configurar")
+            elif self._prizes[key] is not True:
+                entries.append(f"{label}: Modalidad no activa")
+            else:
+                entries.append(f"{label}: {self._amount(self._prizes.get(key + '_amount')) or 'Premio sin configurar'}")
+        heading = "Premios configurados · no suman ni confirman pago"
+        if bingo and self._prizes.get("second_bingo") is True:
+            heading += " · confirmar orden"
+        return heading + "\n" + "   |   ".join(entries)
 
     def _show_operational_result(self, result: VerificationRecord, called) -> None:
         if result.card is None:
@@ -321,11 +375,13 @@ class VerificationWindow(QWidget):
     @staticmethod
     def _prize_message(bingo: bool, line_rows: tuple[int, ...], serial: str) -> str:
         if bingo: return f"★ BINGO · CARTÓN {serial} ★"
+        if len(line_rows) >= 2: return f"✓ DOBLE LÍNEA · CARTÓN {serial} · FILA(S): {', '.join(str(row + 1) for row in line_rows)}"
         if line_rows: return f"✓ LÍNEA · CARTÓN {serial} · FILA(S): {', '.join(str(row + 1) for row in line_rows)}"
         return f"✕ NO HAY LÍNEA · NO HAY BINGO · CARTÓN {serial}"
 
     @staticmethod
     def _prize_detail(bingo: bool, line_rows: tuple[int, ...]) -> str:
         if bingo: return "★ BINGO · LOS 15 NÚMEROS ESTÁN JUGADOS ★"
+        if len(line_rows) >= 2: return f"✓ HAY DOBLE LÍNEA · FILA(S): {', '.join(str(row + 1) for row in line_rows)}"
         if line_rows: return f"✓ HAY LÍNEA · FILA(S): {', '.join(str(row + 1) for row in line_rows)}"
         return "✕ NO HAY LÍNEA · NO HAY BINGO"
