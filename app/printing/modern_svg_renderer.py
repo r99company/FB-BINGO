@@ -84,9 +84,16 @@ class ModernA4SvgRenderer:
         footer = (17.5 if self.style.show_footer else 11.0 if self.style.show_serial else 4.0) * unit
         grid_top, grid_bottom = header + 2.0 * unit, height - footer - 2.0 * unit
         qr_size = 54.0 * unit if self.style.show_qr_zone else 0
-        qr_x = width - pad - qr_size
-        qr_y = (grid_top + grid_bottom - qr_size) / 2
-        grid_right = qr_x - 4.0 * unit if qr_size else width - pad
+        # Frame the QR as a tenth, full-height panel aligned to the number grid.
+        # Its white 54pt reservation (including the four-module quiet zone)
+        # remains unchanged; use the spare vertical space for a short caption.
+        panel_width = qr_size + 2.0 * unit if qr_size else 0
+        panel_x = width - pad - panel_width
+        qr_x = panel_x + 1.0 * unit
+        has_caption = bool(qr_size and self.style.portal_base_url.strip())
+        caption_space = 12.0 * unit if has_caption else 0
+        qr_y = (grid_top + grid_bottom - qr_size + caption_space) / 2
+        grid_right = panel_x - 3.0 * unit if qr_size else width - pad
         gap_x = gap_y = 1.6 * unit
         cell_w = (grid_right - pad - 8 * gap_x) / 9
         cell_h = (grid_bottom - grid_top - 2 * gap_y) / 3
@@ -132,6 +139,9 @@ class ModernA4SvgRenderer:
                     out.append(f'<text x="{cx+cell_w/2:.2f}" y="{cy+cell_h/2+number_size*.32:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{number_size:.2f}" font-weight="900" fill="{escape(self.style.number_color)}">{value}</text>')
 
         if qr_size:
+            out.append(f'<rect class="qr-panel" x="{panel_x:.2f}" y="{grid_top:.2f}" width="{panel_width:.2f}" height="{grid_bottom-grid_top:.2f}" rx="{1.7*unit:.2f}" fill="#FFFFFF" stroke="{escape(self.style.border_color)}" stroke-width="{.65*unit:.2f}"/>')
+            if has_caption:
+                out.append(f'<text class="qr-caption" x="{panel_x+panel_width/2:.2f}" y="{grid_top+11*unit:.2f}" text-anchor="middle" font-family="{font},Arial,sans-serif" font-size="{6.2*unit:.2f}" font-weight="bold" fill="#1764B0">ESCANEA</text>')
             out.extend(self._render_qr(card, qr_x, qr_y, qr_size))
 
         if self.style.show_footer:
