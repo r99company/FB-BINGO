@@ -25,13 +25,14 @@ class PrintStyle:
     show_serial: bool = True
     show_qr_zone: bool = True
     qr_caption: str = "ESCANEA PARA VERIFICAR"
+    portal_base_url: str = ""
     brand_title: str = "FB-BINGO"
     brand_tagline: str = "¡LA DIVERSIÓN QUE NOS UNE!"
     footer_text: str = "BINGO DE 90 BOLAS · JUEGA · DIVIÉRTETE · GANA"
     show_footer: bool = True
     show_tagline: bool = True
     font_family: str = "Arial"
-    number_font_size: float = 10.0
+    number_font_size: float = 18.0
 
 
 @dataclass(frozen=True, slots=True)
