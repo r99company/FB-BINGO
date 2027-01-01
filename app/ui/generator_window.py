@@ -157,6 +157,8 @@ class GeneratorWidget(QWidget):
         self._update_range_label()
 
     def _select_next_free(self) -> None:
+        if not self.generate_button.isEnabled():
+            return
         try:
             count = self.series_count.value() * 6
             self.start_card.setValue(self.production_service.next_generation_start(count))
@@ -193,8 +195,9 @@ class GeneratorWidget(QWidget):
 
     def _load_requested_cards(self, start_card: int, end_card: int) -> None:
         cards = self.repository.get_cards_range(start_card, end_card)
-        if len(cards) != end_card - start_card + 1:
-            raise ValueError("No están disponibles todos los cartones solicitados en la base de datos")
+        expected = self.production_service._expected_serials(start_card, end_card)
+        if [card.serial for card in cards] != expected:
+            raise DuplicateProductionError("El rango contiene seriales incompatibles; no se regenerará ni se imprimirá")
         self._cards = tuple(cards); self._loaded_start_card = start_card; self._loaded_card_count = len(self._cards); self._svg = ""
 
     def _range_is_persisted(self, start_card: int, end_card: int) -> bool:
@@ -205,9 +208,18 @@ class GeneratorWidget(QWidget):
             return False
 
     def generate_series(self) -> None:
+        if not self.generate_button.isEnabled():
+            return
+        controls = (self.start_card, self.series_count, self.model)
+        previous_enabled = [control.isEnabled() for control in controls]
         try:
+            # No conservar datos imprimibles de una carga previa si falla esta.
+            self._cards = (); self._loaded_start_card = None; self._loaded_card_count = None; self._svg = ""
+            self.preview_widget.load(QByteArray())
             start, end, count = self._requested_range(); model = CardModel(self.model.currentData())
             self.generate_button.setEnabled(False); self.generate_button.setText("CARGANDO / GENERANDO…")
+            for control in controls:
+                control.setEnabled(False)
             self.preview_label.setText(f"Preparando {self.series_count.value():,} series · {count:,} cartones…"); QApplication.processEvents()
 
             # Los rangos ya persistidos son la biblioteca maestra. Se cargan
@@ -224,15 +236,29 @@ class GeneratorWidget(QWidget):
                 self.preview_label.setText(f"NUEVO BLOQUE GENERADO · {result.series_count:,} series · {result.card_count:,} cartones · {start:,}–{end:,}. Puedes imprimir.")
                 return
 
-            # Reimpresión: exactamente los mismos cartones, todas las veces que se necesite.
-            if any(card.model is not model for card in self._cards):
-                actual = sorted({card.model.value for card in self._cards})
-                raise ValueError(f"El rango ya existe con modelo {', '.join(actual)}; seleccione ese mismo modelo para imprimirlo")
+            # Reimpresión: el modelo de los datos guardados manda, incluso si
+            # el selector quedó con A al reiniciar y el lote se generó con B.
+            models = {card.model for card in self._cards}
+            if len(models) == 1:
+                saved_model = next(iter(models))
+                self.model.setCurrentIndex(self.model.findData(saved_model.value))
+            actual = " / ".join(sorted(card_model.value for card_model in models))
             self._render_preview()
-            self.preview_label.setText(f"SERIES CARGADAS · {self.series_count.value():,} series · {count:,} cartones · {start:,}–{end:,}. LISTAS PARA REIMPRESIÓN.")
-        except DuplicateProductionError as exc: QMessageBox.warning(self, "Generación detenida", str(exc))
-        except (ValueError, RuntimeError, KeyError) as exc: QMessageBox.warning(self, "No se pudo preparar", str(exc))
-        finally: self.generate_button.setEnabled(True); self.generate_button.setText("CARGAR / GENERAR SERIES")
+            self.preview_label.setText(f"SERIES CARGADAS · Modelo {actual} · {count:,} cartones · {start:,}–{end:,}. LISTAS PARA REIMPRESIÓN.")
+        except DuplicateProductionError as exc:
+            self._cards = (); self._loaded_start_card = None; self._loaded_card_count = None; self._svg = ""
+            self.preview_widget.load(QByteArray())
+            self.preview_label.setText("NO SE CARGÓ EL LOTE · Los cartones existentes se conservan.")
+            QMessageBox.warning(self, "Generación detenida", str(exc))
+        except (ValueError, RuntimeError, KeyError) as exc:
+            self._cards = (); self._loaded_start_card = None; self._loaded_card_count = None; self._svg = ""
+            self.preview_widget.load(QByteArray())
+            self.preview_label.setText("NO SE CARGÓ EL LOTE · Revisa el rango seleccionado.")
+            QMessageBox.warning(self, "No se pudo preparar", str(exc))
+        finally:
+            for control, enabled in zip(controls, previous_enabled):
+                control.setEnabled(enabled)
+            self.generate_button.setEnabled(True); self.generate_button.setText("CARGAR / GENERAR SERIES")
 
     def _cards_for_page(self, offset: int) -> tuple[tuple[BingoCard, ...], tuple[BingoCard, ...] | None]:
         if not self._cards: raise ValueError("Primero carga o genera las series")
