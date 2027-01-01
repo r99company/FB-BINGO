@@ -52,3 +52,39 @@ def test_real_svg_qr_count_and_reprint_identity():
     assert svg == renderer.render_columns(series.cards, series.cards)
     assert set(re.findall(r'ID: (\d{4}-\d{6})', svg)) == {c.serial for c in series.cards}
     assert 'class="qr-code"' not in A4SvgRenderer(style=PrintStyle(show_qr_zone=False, portal_base_url=PORTAL)).render(series.cards)
+
+
+@pytest.mark.parametrize("enabled, configured", [(True, True), (True, False), (False, True)])
+def test_qr_panel_aligned_with_grid_and_quiet_zone_is_not_obstructed(enabled, configured):
+    from xml.etree import ElementTree as ET
+
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    series = SeriesGenerator(seed=7).generate("0001", CardModel.A, 1)
+    style = PrintStyle(show_qr_zone=enabled, portal_base_url=PORTAL if configured else "")
+    renderer = A4SvgRenderer(style=style)
+    groups = ET.fromstring(renderer.render_columns(series.cards, duplicate_column=True))
+    for group in groups.findall("s:g", ns):
+        cells = group.findall("s:rect[@class='number-cell']", ns)
+        panel = group.find("s:rect[@class='qr-panel']", ns)
+        zone = group.find("s:rect[@class='qr-zone']", ns)
+        caption = group.find("s:text[@class='qr-caption']", ns)
+        if not enabled:
+            assert panel is zone is caption is None
+            continue
+        assert panel is not None and zone is not None
+        px, py, pw, ph = (float(panel.get(key)) for key in ("x", "y", "width", "height"))
+        x, y, w, h = (float(zone.get(key)) for key in ("x", "y", "width", "height"))
+        assert py == pytest.approx(min(float(c.get("y")) for c in cells), abs=.02)
+        assert py + ph == pytest.approx(max(float(c.get("y")) + float(c.get("height")) for c in cells), abs=.02)
+        assert px >= max(float(c.get("x")) + float(c.get("width")) for c in cells) + 2.9
+        assert w == h == pytest.approx(54, abs=.01)
+        assert x - px == pytest.approx(px + pw - x - w, abs=.02)
+        assert y >= py and y + h <= py + ph
+        assert zone.get("fill") == "#FFFFFF"
+        if configured:
+            assert caption is not None and caption.text == "ESCANEA"
+            assert float(caption.get("y")) < y
+            assert group.find("s:path[@class='qr-code']", ns) is not None
+        else:
+            assert caption is None
+            assert group.find("s:path[@class='qr-code']", ns) is None
