@@ -64,7 +64,8 @@ def test_reopen_print_twice_verify_current_prize(tmp_path, monkeypatch):
         assert document.load(str(destination)) == QPdfDocument.Error.None_
         assert document.pageCount() == 2
         text = " ".join(document.getAllText(page).text() for page in range(2))
-        assert all(card.serial in text for card in original)
+        missing = [card.serial for card in original if card.serial not in text]
+        assert not missing, f"Missing serials in reopened PDF: {missing!r}; extracted text={text!r}"
         document.close()
         assert reopened._cards == original and db.read_bytes() == before
 
