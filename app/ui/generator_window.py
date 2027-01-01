@@ -5,17 +5,17 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QPageSize, QPainter
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
-from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QProgressDialog,
     QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.cards import BingoCard, CardModel
 from app.database import SQLiteSeriesRepository
 from app.printing import A4SvgRenderer, PrintStyle
+from app.printing.qt_page import paint_svg_page
 from app.production import DuplicateProductionError, ProductionService
 from app.settings.paths import database_path
 
@@ -63,6 +63,7 @@ class GeneratorWidget(QWidget):
         self._loaded_card_count: int | None = None
         self._logo_path: str | None = None
         self._svg = ""
+        self._printing = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -113,6 +114,7 @@ class GeneratorWidget(QWidget):
         self.generate_button.setObjectName("Primary"); self.generate_button.clicked.connect(self.generate_series)
         print_button = QPushButton("IMPRIMIR SERIES GENERADAS")
         print_button.setObjectName("Primary"); print_button.clicked.connect(self.print_a4)
+        print_button.setToolTip("Imprime o reimprime el rango cargado; selecciona las copias en el diálogo de impresión.")
         preview = QPushButton("VISTA PREVIA A4")
         preview.setObjectName("Secondary"); preview.clicked.connect(self.preview_a4)
         save = QPushButton("GUARDAR A4 (SVG)")
@@ -128,7 +130,8 @@ class GeneratorWidget(QWidget):
         self.secondary_color = QLineEdit("#8FD9FF")
         self.qr = QComboBox(); self.qr.addItem("SIN QR — sin zona reservada", False); self.qr.addItem("CON QR — reservar zona", True); self.qr.setCurrentIndex(1)
         self.duplicate_column = QCheckBox("Repetir la serie a ambos lados del A4")
-        self.duplicate_column.setChecked(True)
+        self.duplicate_column.setChecked(False)
+        self.duplicate_column.toggled.connect(self._on_print_layout_changed)
         self.logo = QLabel("Sin logo seleccionado"); self.logo.setObjectName("Muted"); self.logo.setWordWrap(True)
         logo_button = QPushButton("SELECCIONAR LOGO"); logo_button.setObjectName("Secondary"); logo_button.clicked.connect(self._choose_logo)
         advanced_form.addRow("Color espacios", self.empty_color); advanced_form.addRow("Color principal", self.accent_color)
@@ -138,13 +141,13 @@ class GeneratorWidget(QWidget):
 
         layout.addWidget(controls)
 
-        preview_panel = QGroupBox("VISTA PREVIA — SERIE DE 6 / A4")
+        preview_panel = QGroupBox("VISTA PREVIA — CARTONES A4")
         preview_panel.setObjectName("PreviewPanel")
         preview_layout = QVBoxLayout(preview_panel)
         self.preview_widget = QSvgWidget(); self.preview_widget.setMinimumSize(620, 700)
         preview_layout.addWidget(self.preview_widget, 1)
         self.preview_label = QLabel("Elige el inicio y cuántas series deseas cargar para imprimir.")
-        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview_label.setObjectName("Muted")
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview_label.setObjectName("Muted"); self.preview_label.setWordWrap(True)
         preview_layout.addWidget(self.preview_label); layout.addWidget(preview_panel, 1)
         self._update_range_label()
 
@@ -174,7 +177,14 @@ class GeneratorWidget(QWidget):
             self.cards_label.setText("—"); self.pages_label.setText("—"); return
         self.range_label.setText(f"{start:,} – {end:,}")
         self.cards_label.setText(f"{count:,} ({series:,} series × 6)")
-        self.pages_label.setText(f"{series:,} si la serie se repite a ambos lados")
+        pages = series if self.duplicate_column.isChecked() else (series + 1) // 2
+        self.pages_label.setText(f"{pages:,} hojas por copia · {6 if self.duplicate_column.isChecked() else 12} cartones únicos/hoja máx.")
+
+    def _on_print_layout_changed(self) -> None:
+        self._update_range_label()
+        self._svg = ""
+        if self._cards and self._loaded_start_card == self.start_card.value() and self._loaded_card_count == self.series_count.value() * 6:
+            self._render_preview()
 
     def _choose_logo(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Seleccionar logo FB-BINGO", "", "Imágenes (*.png *.jpg *.jpeg)")
@@ -256,6 +266,10 @@ class GeneratorWidget(QWidget):
         except (ValueError, OSError) as exc: QMessageBox.warning(self, "Error de vista previa", str(exc))
 
     def print_a4(self) -> None:
+        if self._printing:
+            return
+        self._printing = True
+        progress = None
         try:
             start, _, count = self._requested_range()
             if self._loaded_start_card != start or self._loaded_card_count != count: raise ValueError("Primero pulsa CARGAR / GENERAR SERIES para ese rango")
@@ -270,22 +284,49 @@ class GeneratorWidget(QWidget):
                 raise RuntimeError("Selecciona una impresora o destino PDF válido")
             if printer.pageLayout().pageSize().id() != QPageSize.PageSizeId.A4:
                 raise ValueError("Selecciona papel A4 (210 × 297 mm) en el diálogo de impresión")
+            # Snapshot the selection and style; printing never writes to the database.
+            cards = self._cards
+            duplicate = self.duplicate_column.isChecked()
+            step = 6 if duplicate else 12
+            copies = max(1, printer.copyCount())
+            printer.setCopyCount(1)
+            pages_per_copy = (count + step - 1) // step
+            total_pages = pages_per_copy * copies
             renderer = A4SvgRenderer(style=self._style())
+            progress = QProgressDialog("Preparando impresión…", "Cancelar", 0, total_pages, self)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.show()
             painter = QPainter()
             if not painter.begin(printer):
                 raise RuntimeError("No se pudo iniciar el trabajo de impresión")
             pages = 0
             try:
-                step = 6 if self.duplicate_column.isChecked() else 12
-                for offset in range(0, count, step):
-                    left, right = self._cards_for_page(offset)
-                    svg = renderer.render_columns(left, right, duplicate_column=True) if right is left else (renderer.render_columns(left, right) if right is not None else renderer.render(left))
-                    svg_renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
-                    if not svg_renderer.isValid(): raise RuntimeError(f"No se pudo preparar la hoja que comienza en {start + offset:,}")
-                    if pages and not printer.newPage(): raise RuntimeError("La impresora no pudo crear una nueva página A4")
-                    svg_renderer.render(painter); pages += 1
+                cancelled = False
+                for page in range(total_pages):
+                    progress.setLabelText(f"Preparando hoja {page + 1:,} / {total_pages:,}")
+                    progress.setValue(page)
+                    QApplication.processEvents()
+                    if progress.wasCanceled():
+                        cancelled = True
+                        printer.abort()
+                        break
+                    offset = (page % pages_per_copy) * step
+                    left = cards[offset:offset + 6]
+                    right = left if duplicate else cards[offset + 6:offset + 12]
+                    svg = renderer.render_columns(left, right, duplicate_column=duplicate) if len(right) == 6 else renderer.render(left)
+                    if pages and not printer.newPage():
+                        raise RuntimeError("La impresora no pudo crear una nueva página A4")
+                    paint_svg_page(svg, painter)
+                    pages += 1
             finally:
                 ended = painter.end()
+            if cancelled:
+                self.preview_label.setText(f"IMPRESIÓN CANCELADA · {pages:,} hojas preparadas; verifica qué salió antes de reintentar.")
+                return
+            progress.setValue(total_pages)
             if not ended or printer.printerState() in (
                 QPrinter.PrinterState.Aborted, QPrinter.PrinterState.Error
             ):
@@ -294,10 +335,17 @@ class GeneratorWidget(QWidget):
                 status = "EXPORTACIÓN PDF FINALIZADA"
             else:
                 status = "TRABAJO DE IMPRESIÓN ENVIADO"
-            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones. Los cartones quedan disponibles para futuras reimpresiones.")
+            self.preview_label.setText(f"{status} · {pages:,} hojas A4 · {count:,} cartones únicos · {copies:,} copia(s). Los cartones quedan disponibles para futuras reimpresiones.")
         except (ValueError, OSError, RuntimeError, KeyError) as exc:
+            if progress is not None:
+                progress.close()
             self.preview_label.setText("IMPRESIÓN NO CONFIRMADA · Revisa el aviso antes de reintentar.")
             QMessageBox.warning(self, "Error de impresión", str(exc))
+        finally:
+            if progress is not None:
+                progress.close()
+                progress.deleteLater()
+            self._printing = False
 
     def save_a4(self) -> None:
         try:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 from html import escape
+from functools import cached_property
 from pathlib import Path
 from typing import Sequence
 
@@ -57,6 +58,7 @@ class ModernA4SvgRenderer:
         destination.write_text(self.render(cards, right_cards, duplicate_column=duplicate_column), encoding="utf-8")
         return destination
 
+    @cached_property
     def _logo_href(self) -> str | None:
         if not self.style.logo_path:
             return None
@@ -78,7 +80,7 @@ class ModernA4SvgRenderer:
         gap_y = min(1.65, max(1.15, height / 48.0))
         cell_w = (width - gap_x * 8) / 9
         cell_h = (grid_bottom - grid_top - gap_y * 2) / 3
-        logo = self._logo_href()
+        logo = self._logo_href
         serial = escape(card.serial)
         series = escape(card.serial.split('-')[0])
         card_number = escape(card.serial.split('-')[-1])

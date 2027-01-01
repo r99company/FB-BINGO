@@ -98,16 +98,13 @@ def test_real_qt_pdf_for_three_persisted_series(monkeypatch, loaded_widget, tmp_
     # of whether the PDF backend preserves selectable text.
     rendered_serials = []
 
-    class CapturingRenderer(QSvgRenderer):
-        def __init__(self, data):
-            super().__init__(data)
-            self.serials = Counter(re.findall(r"\b\d{4}-\d{6}\b", bytes(data).decode("utf-8")))
+    paint_real = generator_window.paint_svg_page
 
-        def render(self, painter):
-            super().render(painter)
-            rendered_serials.append(self.serials)
+    def capture_page(svg, painter):
+        rendered_serials.append(Counter(re.findall(r"\b\d{4}-\d{6}\b", svg)))
+        paint_real(svg, painter)
 
-    monkeypatch.setattr(generator_window, "QSvgRenderer", CapturingRenderer)
+    monkeypatch.setattr(generator_window, "paint_svg_page", capture_page)
     _dialog(monkeypatch, choose_pdf)
     _click_print(widget)
     assert warnings == []
@@ -130,6 +127,8 @@ def test_real_qt_pdf_for_three_persisted_series(monkeypatch, loaded_widget, tmp_
         if duplicate:
             expected = Counter({serial: 2 for serial in expected})
         assert rendered_serials[index] == expected
+        pdf_text = document.getAllText(index).text()
+        assert all(serial in pdf_text for serial in expected)
     document.close()
 
 
@@ -171,6 +170,15 @@ def test_native_submission_and_failures(monkeypatch, loaded_widget, scenario, ex
         def isValid(self):
             return scenario != "invalid"
 
+        def copyCount(self):
+            return 1
+
+        def setCopyCount(self, count):
+            assert count == 1
+
+        def abort(self):
+            return True
+
         def newPage(self):
             calls["newPage"] += 1
             return scenario != "new_page"
@@ -207,7 +215,7 @@ def test_native_submission_and_failures(monkeypatch, loaded_widget, scenario, ex
 
     monkeypatch.setattr(generator_window, "QPrinter", Printer)
     monkeypatch.setattr(generator_window, "QPainter", Painter)
-    monkeypatch.setattr(generator_window, "QSvgRenderer", SvgRenderer)
+    monkeypatch.setattr(generator_window, "paint_svg_page", lambda svg, painter: calls.update(["render"]))
     _dialog(monkeypatch, configure, accepted=scenario != "cancel")
     # A previous successful job must not leave the same success label after a failure/cancellation.
     widget.preview_label.setText("TRABAJO DE IMPRESIÓN ENVIADO")
@@ -226,3 +234,53 @@ def test_native_submission_and_failures(monkeypatch, loaded_widget, scenario, ex
         else:
             assert "TRABAJO DE IMPRESIÓN ENVIADO · 2 hojas A4 · 18 cartones" in widget.preview_label.text()
     assert "IMPRESIÓN COMPLETADA" not in widget.preview_label.text()
+
+
+def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widget, tmp_path):
+    widget, warnings = loaded_widget
+    assert not widget.duplicate_column.isChecked()
+    assert "2 hojas" in widget.pages_label.text()
+    expected = [c.serial for c in widget._cards]
+    outputs = []
+    for index in range(2):
+        output = tmp_path / f"repeat{index}.pdf"
+        def choose_pdf(printer):
+            printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+            printer.setOutputFileName(str(output))
+            printer.setResolution(300)
+            printer.setCopyCount(2)
+        _dialog(monkeypatch, choose_pdf)
+        _click_print(widget)
+        doc = QPdfDocument()
+        assert doc.load(str(output)) == QPdfDocument.Error.None_
+        assert doc.pageCount() == 4
+        texts = [doc.getAllText(page).text() for page in range(4)]
+        assert texts[:2] == texts[2:]
+        assert all(serial in "".join(texts[:2]) for serial in expected)
+        outputs.append(texts)
+        doc.close()
+    assert outputs[0] == outputs[1]
+    assert warnings == []
+
+
+def test_cancel_mid_job(monkeypatch, loaded_widget, tmp_path):
+    from PySide6.QtWidgets import QProgressDialog
+    widget, warnings = loaded_widget
+    output = tmp_path / "cancel.pdf"
+    def choose_pdf(printer):
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(str(output))
+        printer.setResolution(300)
+    _dialog(monkeypatch, choose_pdf)
+    paint_real = generator_window.paint_svg_page
+    pages = []
+    def cancel_after_first(svg, painter):
+        paint_real(svg, painter)
+        pages.append(1)
+        widget.findChild(QProgressDialog).cancel()
+    monkeypatch.setattr(generator_window, "paint_svg_page", cancel_after_first)
+    _click_print(widget)
+    assert len(pages) == 1
+    assert "IMPRESIÓN CANCELADA" in widget.preview_label.text()
+    assert not widget._printing
+    assert warnings == []
