@@ -81,6 +81,15 @@ class ProductionService:
         try:
             series = self.repository.get(key)
         except KeyError:
+            # get() also reports missing when a known series is incomplete.
+            # Never treat a damaged persisted series as a new free series.
+            with self.repository._connect() as db:
+                exists = db.execute("SELECT 1 FROM series WHERE series_id = ?", (key,)).fetchone()
+            if exists or self._existing_serials_for_range(serial_start, serial_start + 5):
+                raise DuplicateProductionError(
+                    f"La serie {key} está incompleta o tiene seriales incompatibles. "
+                    "Conserva la base de datos y revisa la copia de seguridad; no se regenerará."
+                )
             return False
         expected = self._expected_serials(serial_start, serial_start + 5, key)
         actual = [card.serial for card in series.cards]
@@ -128,6 +137,18 @@ class ProductionService:
     def create_lot(self, start_card: int, end_card: int, model: CardModel = CardModel.A, operator: str = "") -> ProductionLot:
         planned = plan_lot(start_card, end_card, model=model, operator=operator, max_cards=self.max_cards)
         with self.repository._connect() as db:
+            # Reabrir el mismo lote (también tras un fallo o reinicio) conserva
+            # su identidad y estado. BEGIN IMMEDIATE serializa la selección/alta.
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT * FROM production_lots
+                   WHERE start_card = ? AND end_card = ? AND model = ?
+                   ORDER BY CASE WHEN status IN ('generated', 'printed') THEN 0 ELSE 1 END,
+                            lot_id LIMIT 1""",
+                (planned.start_card, planned.end_card, planned.model.value),
+            ).fetchone()
+            if existing is not None:
+                return self._lot_from_row(existing)
             row = db.execute("SELECT COALESCE(MAX(lot_id), 0) + 1 AS next_id FROM production_lots").fetchone()
             lot = ProductionLot(
                 lot_id=int(row["next_id"]), start_card=planned.start_card, end_card=planned.end_card,
@@ -143,15 +164,30 @@ class ProductionService:
     def next_generation_start(self, card_count: int = 6) -> int:
         if card_count < 6 or card_count % 6:
             raise ValueError("La nueva producción debe usar una cantidad múltiplo de 6")
-        start = self.repository.next_free_series_start(self.max_cards, 6)
-        end = start + card_count - 1
-        if end > self.max_cards:
-            raise ValueError(f"No hay espacio para {card_count:,} cartones nuevos hasta {self.max_cards:,}")
-        while self._existing_serials_for_range(start, end):
-            start += 6
-            if start + card_count - 1 > self.max_cards:
-                raise ValueError(f"No hay un bloque de {card_count:,} cartones libres hasta {self.max_cards:,}")
-        return start
+        # Find a contiguous block without reusing cards or any previously
+        # completed lot, even if its cards are missing from the library.
+        # Failed/planned requests with no cards do not reserve a range forever.
+        with self.repository._connect() as db:
+            occupied = {
+                (int(row["number"]) - 1) // 6
+                for row in db.execute(
+                    "SELECT CAST(substr(serial, -6) AS INTEGER) AS number FROM cards"
+                )
+                if 1 <= int(row["number"]) <= self.max_cards
+            }
+            for row in db.execute(
+                "SELECT start_card, end_card FROM production_lots WHERE status IN ('generated', 'printed')"
+            ):
+                first = max(0, (int(row["start_card"]) - 1) // 6)
+                last = min((self.max_cards - 1) // 6, (int(row["end_card"]) - 1) // 6)
+                occupied.update(range(first, last + 1))
+        needed = card_count // 6
+        run = 0
+        for index in range(self.max_cards // 6):
+            run = 0 if index in occupied else run + 1
+            if run == needed:
+                return (index - needed + 1) * 6 + 1
+        raise ValueError(f"No hay un bloque de {card_count:,} cartones libres hasta {self.max_cards:,}")
 
     def get_lot(self, lot_id: int) -> ProductionLot:
         with self.repository._connect() as db:
@@ -174,22 +210,53 @@ class ProductionService:
 
     def generate_lot(self, lot_id: int, progress_callback: Callable[[int], None] | None = None) -> ProductionLot:
         lot = self.get_lot(lot_id)
-        if lot.status in {"generated", "printed"} and self._range_is_fully_persisted(lot.start_card, lot.end_card):
+        if lot.status in {"generated", "printed"}:
+            if not self._range_is_fully_persisted(lot.start_card, lot.end_card):
+                raise DuplicateProductionError(
+                    "El lote ya generado está incompleto. No se regenerará ni se alterará; "
+                    "revisa la copia de seguridad."
+                )
+            for series_id, canonical_start, _ in self._canonical_series_ranges(lot.start_card, lot.end_card):
+                if not self._series_is_persisted(series_id, canonical_start, lot.model):
+                    raise DuplicateProductionError(f"La serie {series_id} falta en el lote guardado")
             if progress_callback:
                 progress_callback(lot.card_count)
             return ProductionLot(lot_id=lot.lot_id, start_card=lot.start_card, end_card=lot.end_card,
                                   series_count=lot.series_count, model=lot.model, operator=lot.operator,
                                   status=lot.status, created_at=lot.created_at)
 
+        # An overlapping request must not recreate any lost series belonging
+        # to a previously completed lot, even when its selected model differs.
+        with self.repository._connect() as db:
+            protected = db.execute(
+                """SELECT * FROM production_lots
+                   WHERE status IN ('generated', 'printed')
+                   AND start_card <= ? AND end_card >= ?""",
+                (lot.end_card, lot.start_card),
+            ).fetchall()
+        for row in protected:
+            previous = self._lot_from_row(row)
+            if not self._range_is_fully_persisted(previous.start_card, previous.end_card):
+                raise DuplicateProductionError(
+                    f"El lote guardado {previous.lot_id} está incompleto; no se regenerará. "
+                    "Revisa la copia de seguridad."
+                )
         self._set_status(lot_id, "generating")
         completed = 0
         used_layouts = self.repository.get_grid_signatures()
         recent_masks = [self._layout_mask(card) for card in self.repository.get_recent_cards(self.RECENT_LAYOUT_WINDOW)]
         try:
+            # Validate every saved series before writing anything, so a model
+            # conflict or partial series later in the range cannot leave newly
+            # generated cards preceding an invalid range.
+            persisted = {
+                series_id: self._series_is_persisted(series_id, canonical_start, lot.model)
+                for series_id, canonical_start, _ in self._canonical_series_ranges(lot.start_card, lot.end_card)
+            }
             for series_id, canonical_start, canonical_end in self._canonical_series_ranges(lot.start_card, lot.end_card):
                 if canonical_end > self.max_cards:
                     raise ValueError(f"La serie {series_id} supera la capacidad de {self.max_cards:,} cartones")
-                if not self._series_is_persisted(series_id, canonical_start, lot.model):
+                if not persisted[series_id]:
                     series = None
                     variant = 0
                     for _ in range(self.MAX_LAYOUT_RETRIES):
