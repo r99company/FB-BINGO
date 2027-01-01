@@ -176,3 +176,56 @@ def test_unconfigured_prize_is_not_invented(app, sample):
     assert "Premio sin configurar" in window.payment_label.text()
     assert "$" not in window.payment_label.text()
     window.close()
+
+
+def test_public_projection_has_exact_balls_no_seller_and_resets(app, sample):
+    from app.ui.main_window import TVWindow
+    from xml.etree import ElementTree as ET
+    repo, series = sample
+    real = series.cards[0]
+    sales = SalesService(repo.path, repository=repo)
+    sales.sell_card(real.serial, seller="PRIVATE SELLER")
+    history = [tuple(sorted(real.numbers))]
+    tv = TVWindow()
+    window = VerificationWindow(verification_service=VerificationService(repo, sales),
+                                called_numbers_provider=lambda: history[0],
+                                prizes_provider=lambda: {"bingo": True, "bingo_amount": 93.5},
+                                public_window_provider=lambda: tv)
+    tv.show()
+    window.show()
+    try:
+        window.serial_input.setText(real.serial)
+        assert window.verify().bingo
+        assert window.public_button.isEnabled()
+        window.public_button.click()
+        public = tv.public_verification
+        assert tv.stack.currentWidget() == public
+        assert "BINGO" in public.hero.text()
+        assert "93.50" in public.prize.text()
+        assert "PRIVATE SELLER" not in " ".join(label.text() for label in public.findChildren(type(public.hero)))
+        svg = public.card.property("svg_content")
+        root = ET.fromstring(svg)
+        circles = [el for el in root.iter() if el.get("class") == "called-number"]
+        assert len(circles) == 15 and all(el.tag.endswith("circle") for el in circles)
+        for row, values in enumerate(real.grid):
+            for col, value in enumerate(values):
+                if value is not None:
+                    labels = [el for el in root.iter() if el.tag.endswith("text") and el.get("x") == str(44 + 64 * col) and el.get("y") == str(111.5 + 66*row)]
+                    assert len(labels) == 1 and labels[0].text == str(value)
+        history[0] = ()
+        tv.update_game(None, ())
+        window._refresh_live()
+        assert tv.stack.currentIndex() == 0 and public.card.property("svg_content") == ""
+        assert not window.public_button.isEnabled()
+        assert not window.verify().has_prize
+        window.public_button.click()
+        assert "SIN PREMIO" in public.hero.text()
+        assert "93.50" not in public.prize.text()
+        tv.clear_public_verification()
+        assert tv.stack.currentIndex() == 0
+        window.serial_input.setText("999999")
+        assert window.verify() is None
+        assert not window.public_button.isEnabled()
+    finally:
+        window.close()
+        tv.close()
