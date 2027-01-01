@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from app.cards import BingoCard, CardModel
 from app.database import SQLiteSeriesRepository
 from app.printing import A4SvgRenderer, PrintStyle
-from app.printing.qt_page import paint_svg_page
+from app.printing.qt_page import paint_svg_page, prepare_print_fonts
 from app.printing.qr import load_portal_url, save_portal_url
 from app.production import DuplicateProductionError, ProductionService
 from app.settings.paths import database_path
@@ -341,6 +341,11 @@ class GeneratorWidget(QWidget):
                 raise RuntimeError("Selecciona una impresora o destino PDF válido")
             if printer.pageLayout().pageSize().id() != QPageSize.PageSizeId.A4:
                 raise ValueError("Selecciona papel A4 (210 × 297 mm) en el diálogo de impresión")
+            prepare_print_fonts()
+            if printer.outputFormat() == QPrinter.OutputFormat.PdfFormat:
+                # Selecting PDF switches the print engine. Enable embedding on
+                # the final engine to preserve selectable serials and numbers.
+                printer.setFontEmbeddingEnabled(True)
             # Snapshot the selection and style; printing never writes to the database.
             cards = self._cards
             duplicate = self.duplicate_column.isChecked()
