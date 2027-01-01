@@ -120,3 +120,59 @@ def test_serial_header_is_never_marked_as_called_ball(app, tmp_path):
     svg = window.card_preview.property("svg_content")
     assert svg.count('class="called-number"') == int(1 in card.numbers)
     window.close()
+
+
+def test_configured_amounts_by_modality_and_stale_config(app, sample):
+    repo, series = sample
+    card = series.cards[0]
+    first = set(card.row_numbers(0))
+    second = first | set(card.row_numbers(1))
+    config = {"line": True, "line_amount": 12.5, "double_line": True,
+              "double_line_amount": 31.75, "bingo": True, "bingo_amount": 103.25}
+    window = VerificationWindow(verification_service=VerificationService(repo),
+                                called_numbers=first, prizes_provider=lambda: config)
+    window.show()
+    try:
+        window.serial_input.setText(card.serial)
+        assert window.verify().line_rows == (0,)
+        assert "LÍNEA" in window.payment_label.text() and "12.50" in window.payment_label.text()
+        window.called_numbers = second
+        assert window.verify().line_rows == (0, 1)
+        assert "DOBLE LÍNEA" in window.payment_label.text() and "31.75" in window.payment_label.text()
+        window.called_numbers = set(card.numbers)
+        assert window.verify().bingo
+        assert "103.25" in window.payment_label.text()
+        config["bingo_amount"] = 200
+        window._refresh_live()
+        assert window.payment_label.text() == "Premio: —"
+        assert window.verify().bingo
+        assert "200.00" in window.payment_label.text()
+        config["second_bingo"] = True
+        config["second_bingo_amount"] = 80
+        assert window.verify().bingo
+        assert "confirmar orden" in window.payment_label.text()
+        assert "80.00" in window.payment_label.text()
+        config["bingo"] = False
+        assert window.verify().bingo
+        assert "Modalidad no activa" in window.payment_label.text()
+        assert "200.00" not in window.payment_label.text()
+        window.called_numbers = set()
+        assert not window.verify().has_prize
+        assert "SIN PREMIO" in window.payment_label.text()
+        window.serial_input.setText("999999")
+        assert window.verify() is None
+        assert window.payment_label.text() == "Premio: —"
+    finally:
+        window.close()
+
+
+def test_unconfigured_prize_is_not_invented(app, sample):
+    repo, series = sample
+    card = series.cards[0]
+    window = VerificationWindow(verification_service=VerificationService(repo),
+                                called_numbers=set(card.numbers))
+    window.serial_input.setText(card.serial)
+    assert window.verify().bingo
+    assert "Premio sin configurar" in window.payment_label.text()
+    assert "$" not in window.payment_label.text()
+    window.close()
