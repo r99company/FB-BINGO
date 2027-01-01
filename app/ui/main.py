@@ -71,6 +71,7 @@ def _open_verification(self: BingoMainWindow) -> None:
                 called_numbers=self.game.history,
                 called_numbers_provider=lambda window=self: window.game.history,
                 expected_model_provider=lambda window=self: window.model_selector.current_model,
+                prizes_provider=lambda window=self: window.active_prizes,
                 verification_service=service,
                 expected_model=self.model_selector.current_model,
             )
