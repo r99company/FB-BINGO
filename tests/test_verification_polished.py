@@ -207,11 +207,23 @@ def test_public_projection_has_exact_balls_no_seller_and_resets(app, sample):
         root = ET.fromstring(svg)
         circles = [el for el in root.iter() if el.get("class") == "called-number"]
         assert len(circles) == 15 and all(el.tag.endswith("circle") for el in circles)
-        for row, values in enumerate(real.grid):
-            for col, value in enumerate(values):
-                if value is not None:
-                    labels = [el for el in root.iter() if el.tag.endswith("text") and el.get("x") == str(44 + 64 * col) and el.get("y") == str(111.5 + 66*row)]
-                    assert len(labels) == 1 and labels[0].text == str(value)
+        from app.printing import A4PrintLayout, A4SvgRenderer, PrintStyle
+        from app.printing.qr import load_portal_url
+        slot = A4PrintLayout().card_slots()[0]
+        printed = ET.fromstring(A4SvgRenderer(style=PrintStyle(portal_base_url=load_portal_url())).render_card(
+            real, width=slot.width, height=slot.height
+        ))
+        # All original cells, labels and QR geometry remain unchanged: only
+        # dauber marks and row outlines are added on the screen.
+        def original_elements(tree):
+            return [(el.tag, dict(el.attrib), el.text) for el in tree.iter()
+                    if el.get("class") not in {"called-number", "line-row-highlight"}]
+        assert original_elements(root) == original_elements(printed)
+        assert {(int(el.get("data-row")), int(el.get("data-column"))) for el in circles} == {
+            (row, col) for row, values in enumerate(real.grid)
+            for col, val in enumerate(values) if val is not None
+        }
+        assert public.progress.value() == 15
         history[0] = ()
         tv.update_game(None, ())
         window._refresh_live()
@@ -229,3 +241,32 @@ def test_public_projection_has_exact_balls_no_seller_and_resets(app, sample):
     finally:
         window.close()
         tv.close()
+
+
+def test_public_card_matches_printed_card_with_real_qr_and_custom_style(sample):
+    from xml.etree import ElementTree as ET
+    from app.printing import A4PrintLayout, A4SvgRenderer, PrintStyle
+    from app.ui.public_verification import verification_card_svg
+
+    _, series = sample
+    card = series.cards[2]
+    style = PrintStyle(
+        brand_title="FB-BINGO PRUEBA",
+        portal_base_url="https://example.org/cartones",
+        empty_cell_color="#EEF0F9", accent_color="#FF5588",
+    )
+    slot = A4PrintLayout().card_slots()[0]
+    original = ET.fromstring(A4SvgRenderer(style=style).render_card(
+        card, width=slot.width, height=slot.height,
+    ))
+    row = card.row_numbers(1)
+    screen = ET.fromstring(verification_card_svg(card, row, style))
+    decorations = {"called-number", "line-row-highlight"}
+    def elements(tree):
+        return [(element.tag, element.attrib, element.text) for element in tree.iter()
+                if element.get("class") not in decorations]
+    assert elements(screen) == elements(original)
+    assert len([e for e in screen.iter() if e.get("class") == "called-number"]) == 5
+    assert len([e for e in screen.iter() if e.get("class") == "line-row-highlight"]) == 1
+    assert any(e.get("class") == "qr-code" for e in screen.iter())
+    assert all(e.get("class") not in decorations for e in original.iter())
