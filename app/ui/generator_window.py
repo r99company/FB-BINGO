@@ -16,6 +16,7 @@ from app.cards import BingoCard, CardModel
 from app.database import SQLiteSeriesRepository
 from app.printing import A4SvgRenderer, PrintStyle
 from app.printing.qt_page import paint_svg_page
+from app.printing.qr import load_portal_url, save_portal_url
 from app.production import DuplicateProductionError, ProductionService
 from app.settings.paths import database_path
 
@@ -128,7 +129,14 @@ class GeneratorWidget(QWidget):
         self.empty_color = QLineEdit("#F7DDE7")
         self.accent_color = QLineEdit("#FF4FA3")
         self.secondary_color = QLineEdit("#8FD9FF")
-        self.qr = QComboBox(); self.qr.addItem("SIN QR — sin zona reservada", False); self.qr.addItem("CON QR — reservar zona", True); self.qr.setCurrentIndex(1)
+        self.qr = QComboBox(); self.qr.addItem("SIN QR — sin zona reservada", False); self.qr.addItem("CON QR — consulta de cartón", True); self.qr.setCurrentIndex(1)
+        self.portal_url = QLineEdit(load_portal_url())
+        self.portal_url.setPlaceholderText("https://mi-portal.example/")
+        self.portal_url.setToolTip("URL HTTPS de consulta. Cada cartón agrega su serial completo; no acredita compra.")
+        save_url = QPushButton("GUARDAR URL QR")
+        save_url.clicked.connect(self._save_portal_qr)
+        advanced_form.addRow("Portal QR", self.portal_url)
+        advanced_form.addRow(save_url)
         self.duplicate_column = QCheckBox("Repetir la serie a ambos lados del A4")
         self.duplicate_column.setChecked(False)
         self.duplicate_column.toggled.connect(self._on_print_layout_changed)
@@ -194,8 +202,17 @@ class GeneratorWidget(QWidget):
             self._logo_path = path; self.logo.setText(Path(path).name)
             if self._cards: self._render_preview()
 
+    def _save_portal_qr(self):
+        try:
+            save_portal_url(self.portal_url.text())
+            if self._cards:
+                self._render_preview()
+            self.preview_label.setText("URL QR guardada; los cartones conservan sus números y seriales.")
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Portal QR", str(exc))
+
     def _style(self) -> PrintStyle:
-        return PrintStyle(empty_cell_color=self.empty_color.text().strip() or "#F7DDE7", accent_color=self.accent_color.text().strip() or "#FF4FA3", secondary_accent_color=self.secondary_color.text().strip() or "#8FD9FF", logo_path=self._logo_path, show_model=False, show_serial=True, show_qr_zone=bool(self.qr.currentData()))
+        return PrintStyle(empty_cell_color=self.empty_color.text().strip() or "#F7DDE7", accent_color=self.accent_color.text().strip() or "#FF4FA3", secondary_accent_color=self.secondary_color.text().strip() or "#8FD9FF", logo_path=self._logo_path, show_model=False, show_serial=True, show_qr_zone=bool(self.qr.currentData()), portal_base_url=load_portal_url())
 
     def _requested_range(self) -> tuple[int, int, int]:
         start = self.start_card.value(); count = self.series_count.value() * 6; end = start + count - 1
