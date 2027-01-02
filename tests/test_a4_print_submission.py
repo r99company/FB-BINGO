@@ -256,7 +256,7 @@ def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widge
     paint_real = generator_window.paint_svg_page
 
     def capture_page(svg, painter):
-        rendered_serials.append(Counter(re.findall(r"\\b\\d{4}-\\d{6}\\b", svg)))
+        rendered_serials.append(Counter(re.findall(r"\b\d{4}-\d{6}\b", svg)))
         paint_real(svg, painter)
 
     monkeypatch.setattr(generator_window, "paint_svg_page", capture_page)
