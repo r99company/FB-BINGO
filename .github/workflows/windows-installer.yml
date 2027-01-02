@@ -2,7 +2,15 @@ name: Windows installer
 
 on:
   push:
-    branches: [main, feature/windows-installer]
+    branches: [main, feature/windows-installer, test/windows-installer-data-preservation]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-installer.yml'
+      - 'packaging/**'
+      - 'app/**'
+      - 'tests/**'
+      - 'pyproject.toml'
   workflow_dispatch:
 
 permissions:
@@ -51,21 +59,8 @@ jobs:
           $internal = "$bundle\_internal"
           $qtDir = "$internal\PySide6"
           New-Item -ItemType Directory -Force -Path $qtDir | Out-Null
-
-          $runtimeNames = @(
-            "vcruntime140.dll",
-            "vcruntime140_1.dll",
-            "msvcp140.dll",
-            "msvcp140_1.dll",
-            "concrt140.dll"
-          )
-
-          $runtimeRoots = @(
-            $env:pythonLocation,
-            (python -c "import sys; print(sys.prefix)"),
-            "$env:WINDIR\System32"
-          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
-
+          $runtimeNames = @("vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","msvcp140_1.dll","concrt140.dll")
+          $runtimeRoots = @($env:pythonLocation,(python -c "import sys; print(sys.prefix)"),"$env:WINDIR\System32") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
           foreach ($name in $runtimeNames) {
             $found = $null
             foreach ($root in $runtimeRoots) {
@@ -76,9 +71,7 @@ jobs:
               Copy-Item $found $internal -Force
               Copy-Item $found $qtDir -Force
               Write-Host "Runtime agregado: $name desde $found"
-            } else {
-              Write-Host "Runtime no encontrado en runner: $name"
-            }
+            } else { Write-Host "Runtime no encontrado en runner: $name" }
           }
 
       - name: Verify PyInstaller runtime files
@@ -88,34 +81,20 @@ jobs:
           $internal = "$bundle\_internal"
           if (-not (Test-Path "$bundle\FB-BINGO.exe")) { throw "No se genero FB-BINGO.exe" }
           if (-not (Test-Path "$internal")) { throw "Falta el directorio _internal de PyInstaller" }
-          if (-not (Get-ChildItem $internal -Recurse -Filter "python311.dll" -ErrorAction SilentlyContinue)) { throw "Falta python311.dll en el bundle" }
-          if (-not (Get-ChildItem $internal -Recurse -Filter "Qt6Widgets.dll" -ErrorAction SilentlyContinue)) { throw "Falta Qt6Widgets.dll en el bundle" }
-          if (-not (Get-ChildItem $internal -Recurse -Filter "QtWidgets.pyd" -ErrorAction SilentlyContinue)) { throw "Falta QtWidgets.pyd en el bundle" }
+          foreach ($file in @("python311.dll","Qt6Widgets.dll","QtWidgets.pyd")) {
+            if (-not (Get-ChildItem $internal -Recurse -Filter $file -ErrorAction SilentlyContinue)) { throw "Falta $file en el bundle" }
+          }
           Write-Host "Runtime de PyInstaller y binarios de Qt verificados."
-          Get-ChildItem $internal -Recurse -Filter "Qt6Widgets.dll" | Select-Object FullName,Length
-          Get-ChildItem $internal -Recurse -Filter "QtWidgets.pyd" | Select-Object FullName,Length
-          Get-ChildItem $internal -Recurse -Filter "vcruntime*.dll" | Select-Object FullName,Length
-          Get-ChildItem $internal -Recurse -Filter "msvcp*.dll" | Select-Object FullName,Length
-
-      - name: Verify packaged icon
-        shell: powershell
-        run: |
-          if (-not (Test-Path "dist\FB-BINGO\FB-BINGO.exe")) { throw "Falta el ejecutable" }
-          Write-Host "El ejecutable fue generado con el icono FB-BINGO definido en el .spec."
 
       - name: Smoke test real del ejecutable
         shell: powershell
         run: |
           $exe = (Resolve-Path "dist\FB-BINGO\FB-BINGO.exe").Path
-          Write-Host "Iniciando smoke test: $exe"
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 10
-          if ($p.HasExited) {
-            $code = $p.ExitCode
-            throw "FB-BINGO.exe se cerro durante el smoke test. ExitCode=$code"
-          }
+          if ($p.HasExited) { throw "FB-BINGO.exe se cerro durante el smoke test. ExitCode=$($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
-          Write-Host "Smoke test OK: FB-BINGO.exe inicio correctamente y permanecio activo."
+          Write-Host "Smoke test OK."
 
       - name: Build installer
         shell: powershell
@@ -131,6 +110,43 @@ jobs:
           $installer = Get-ChildItem "packaging\installer\FB-BINGO-Setup-*.exe" | Select-Object -First 1
           if (-not $installer) { throw "No se genero el instalador." }
           Write-Host "Instalador generado: $($installer.FullName) ($($installer.Length) bytes)"
+
+      - name: Verify installation and reinstall preserve test database
+        shell: powershell
+        run: |
+          $installer = Get-ChildItem "packaging\installer\FB-BINGO-Setup-*.exe" | Select-Object -First 1
+          $target = Join-Path $env:RUNNER_TEMP "fb-bingo-install-test"
+          if (Test-Path $target) { throw "Test directory already exists" }
+          function Install-Test {
+            $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"") -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+            if (-not (Test-Path (Join-Path $target "FB-BINGO.exe"))) { throw "Installed executable missing" }
+          }
+          # Isolate the real per-user data location used by app.settings.paths.
+          $profileRoot = Join-Path $env:RUNNER_TEMP "fb-bingo-user-profile"
+          if (Test-Path $profileRoot) { throw "Test profile already exists" }
+          New-Item -ItemType Directory -Force -Path $profileRoot | Out-Null
+          $env:LOCALAPPDATA = $profileRoot
+          $expectedDb = Join-Path (Join-Path $profileRoot "FB-BINGO") "fb_bingo.db"
+
+          $resolvedDb = (python -c "from app.settings.paths import database_path; print(database_path())").Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Could not resolve the application's database path" }
+          if ([System.IO.Path]::GetFullPath($resolvedDb) -ne [System.IO.Path]::GetFullPath($expectedDb)) {
+            throw "Application database path mismatch: $resolvedDb"
+          }
+
+          Install-Test
+          New-Item -ItemType Directory -Force -Path (Split-Path $expectedDb) | Out-Null
+          python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE sentinel (id INTEGER PRIMARY KEY)'); c.execute('INSERT INTO sentinel VALUES (123)'); c.commit(); c.close()" "$expectedDb"
+          if ($LASTEXITCODE -ne 0) { throw "Test database creation failed" }
+          $hash = (Get-FileHash $expectedDb -Algorithm SHA256).Hash
+
+          Install-Test
+          if (-not (Test-Path $expectedDb)) { throw "Per-user SQLite database removed by reinstall" }
+          if ((Get-FileHash $expectedDb -Algorithm SHA256).Hash -ne $hash) {
+            throw "Per-user SQLite database changed by reinstall"
+          }
+          Write-Host "Reinstall preserved the application's LOCALAPPDATA SQLite database byte-for-byte."
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
