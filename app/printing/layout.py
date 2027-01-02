@@ -31,7 +31,7 @@ class PrintStyle:
     show_footer: bool = True
     show_tagline: bool = True
     font_family: str = "Arial"
-    number_font_size: float = 10.0
+    number_font_size: float = 18.0
 
 
 @dataclass(frozen=True, slots=True)
