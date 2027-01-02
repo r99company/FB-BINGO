@@ -1,5 +1,8 @@
 """End-to-end regression: the same persisted serial survives two exported copies and verifies."""
 import os
+import re
+from collections import Counter
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtPdf import QPdfDocument
@@ -45,27 +48,43 @@ def test_reopen_print_twice_verify_current_prize(tmp_path, monkeypatch):
 
         def setPrintRange(self, selected):
             assert selected == self.PrintRange.AllPages
+
         def __init__(self, printer, parent):
             self.printer = printer
+
         def setWindowTitle(self, title):
             pass
+
         def exec(self):
             self.printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
             self.printer.setOutputFileName(str(next(destinations)))
             self.printer.setResolution(150)
             return self.DialogCode.Accepted
 
+    # Qt's Windows PDF backend may convert SVG text to paths. Verify the exact
+    # serials submitted to the real SVG renderer instead of relying on text
+    # extraction from the resulting PDF.
+    rendered_serials = []
+    paint_real = generator_window.paint_svg_page
+
+    def capture_page(svg, painter):
+        rendered_serials.append(Counter(re.findall(r"\\b\\d{4}-\\d{6}\\b", svg)))
+        paint_real(svg, painter)
+
+    monkeypatch.setattr(generator_window, "paint_svg_page", capture_page)
     monkeypatch.setattr(generator_window, "QPrintDialog", Dialog)
     button = next(b for b in reopened.findChildren(QPushButton)
                   if b.text() == "IMPRIMIR SERIES GENERADAS")
+    expected_pages = [Counter(card.serial for card in original[:12]),
+                      Counter(card.serial for card in original[12:18])]
     for destination in outputs:
+        first_page_index = len(rendered_serials)
         button.click()
         document = QPdfDocument()
         assert document.load(str(destination)) == QPdfDocument.Error.None_
         assert document.pageCount() == 2
-        text = " ".join(document.getAllText(page).text() for page in range(2))
-        missing = [card.serial for card in original if card.serial not in text]
-        assert not missing, f"Missing serials in reopened PDF: {missing!r}; extracted text={text!r}"
+        assert all(not document.render(page).isNull() for page in range(2))
+        assert rendered_serials[first_page_index:first_page_index + 2] == expected_pages
         document.close()
         assert reopened._cards == original and db.read_bytes() == before
 
