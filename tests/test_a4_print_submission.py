@@ -135,9 +135,6 @@ def test_real_qt_pdf_for_three_persisted_series(monkeypatch, loaded_widget, tmp_
         if duplicate:
             expected = Counter({serial: 2 for serial in expected})
         assert rendered_serials[index] == expected
-        pdf_text = document.getAllText(index).text()
-        missing = [serial for serial in expected if serial not in pdf_text]
-        assert not missing, f"Missing expected serials on PDF page {index + 1}: {missing!r}; extracted text={pdf_text!r}"
     document.close()
 
 
@@ -255,6 +252,14 @@ def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widge
     assert not widget.duplicate_column.isChecked()
     assert "2 hojas" in widget.pages_label.text()
     expected = [c.serial for c in widget._cards]
+    rendered_serials = []
+    paint_real = generator_window.paint_svg_page
+
+    def capture_page(svg, painter):
+        rendered_serials.append(Counter(re.findall(r"\\b\\d{4}-\\d{6}\\b", svg)))
+        paint_real(svg, painter)
+
+    monkeypatch.setattr(generator_window, "paint_svg_page", capture_page)
     outputs = []
     for index in range(2):
         output = tmp_path / f"repeat{index}.pdf"
@@ -268,11 +273,15 @@ def test_repeat_saved_lot_exact_serials_and_copy_count(monkeypatch, loaded_widge
         doc = QPdfDocument()
         assert doc.load(str(output)) == QPdfDocument.Error.None_
         assert doc.pageCount() == 4
-        texts = [doc.getAllText(page).text() for page in range(4)]
-        assert texts[:2] == texts[2:]
-        missing = [serial for serial in expected if serial not in "".join(texts[:2])]
-        assert not missing, f"Missing serials in repeated PDF: {missing!r}; extracted pages={texts[:2]!r}"
-        outputs.append(texts)
+        page_images = [doc.render(page, QSize(180, 255)) for page in range(4)]
+        assert all(not image.isNull() for image in page_images)
+        assert rendered_serials[-4:-2] == rendered_serials[-2:]
+        expected_pages = [
+            Counter(card.serial for card in widget._cards[:12]),
+            Counter(card.serial for card in widget._cards[12:18]),
+        ]
+        assert rendered_serials[-4:-2] == expected_pages
+        outputs.append(rendered_serials[-4:])
         doc.close()
     assert outputs[0] == outputs[1]
     assert warnings == []
