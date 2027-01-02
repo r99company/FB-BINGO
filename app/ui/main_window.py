@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QSizePolicy, QVBoxLayout, QWidget, QMenu,
+    QPushButton, QSizePolicy, QVBoxLayout, QWidget, QMenu, QStackedWidget,
 )
 
 from app.bingo import BingoGame
@@ -17,6 +17,7 @@ from app.ui.generator_window import GeneratorWidget
 from app.ui.live_prizes_window import LivePrizesWindow
 from app.ui.prize_setup_dialog import PrizeSetupDialog
 from app.ui.public_display import format_ball_count
+from app.ui.public_verification import PublicVerificationView
 from app.verification import CardVerifier, LivePrizeTracker
 
 PROFESSIONAL_QSS = """
@@ -62,6 +63,17 @@ QLineEdit#BallInput:focus { border:2px solid #FF4DB7; }
 """
 
 
+class _TVStack(QStackedWidget):
+    """Keep the audience page size independent of the tall 90-ball board."""
+    def minimumSizeHint(self):
+        current = self.currentWidget()
+        return current.minimumSizeHint() if current else super().minimumSizeHint()
+
+    def sizeHint(self):
+        current = self.currentWidget()
+        return current.sizeHint() if current else super().sizeHint()
+
+
 class TVWindow(QMainWindow):
     """Compatibilidad histórica. La operación pública principal usa BingoMainWindow."""
 
@@ -69,7 +81,9 @@ class TVWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("FB-BINGO — Pantalla TV")
         self.resize(1280, 720)
-        root = QWidget(); self.setCentralWidget(root); root.setStyleSheet(PROFESSIONAL_QSS)
+        self.stack = _TVStack(); self.setCentralWidget(self.stack)
+        self.stack.currentChanged.connect(lambda _index: self.stack.updateGeometry())
+        root = QWidget(); self.stack.addWidget(root); root.setStyleSheet(PROFESSIONAL_QSS)
         layout = QVBoxLayout(root); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(8)
         header = QHBoxLayout(); brand = QLabel("FB-BINGO"); brand.setObjectName("Brand"); header.addWidget(brand); header.addStretch()
         self.game_title = QLabel("PARTIDA RÁPIDA"); self.game_title.setObjectName("HeaderTitle"); header.addWidget(self.game_title); layout.addLayout(header)
@@ -88,16 +102,46 @@ class TVWindow(QMainWindow):
             button = QPushButton(str(number)); button.setObjectName("Ball"); button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding); self.board_buttons[number] = button; board.addWidget(button, (number - 1) // 10, (number - 1) % 10)
         board_layout.addLayout(board, 1); content.addWidget(board_panel, 1); layout.addLayout(content, 1)
         self.status = QLabel("FB-BINGO · LISTO PARA JUGAR"); self.status.setAlignment(Qt.AlignmentFlag.AlignCenter); self.status.setObjectName("Muted"); layout.addWidget(self.status)
+        self.public_verification = PublicVerificationView(); self.stack.addWidget(self.public_verification)
+        self._verification_history = None
+        self._public_size = QSize(1280, 720)
+        self._escape = QShortcut(QKeySequence("Escape"), self); self._escape.activated.connect(self.clear_public_verification)
 
     def update_game(self, number: int | None, history: tuple[int, ...]) -> None:
-        self.number.setText("—" if number is None else str(number)); self.call_state.setText("¡CANTADO!" if number is not None else "¡LISTO PARA JUGAR!"); self.history.setText(" · ".join(map(str, history[::-1])) if history else "—"); self.count.setText(format_ball_count(len(history)))
+        if self._verification_history is not None and tuple(history) != self._verification_history:
+            self.clear_public_verification()
+        self.number.setText("—" if number is None else str(number)); self.call_state.setText("¡CANTADO!" if number is not None else "¡LISTO PARA JUGAR!"); self.history.setText(" · ".join(map(str, history[-5:][::-1])) if history else "—"); self.count.setText(format_ball_count(len(history)))
         called = set(history)
         for value, button in self.board_buttons.items():
             button.setProperty("called", value in called); button.setProperty("current", value == number); button.style().unpolish(button); button.style().polish(button); button.update()
         self.status.setText("FB-BINGO · PARTIDA EN CURSO" if number is not None else "FB-BINGO · LISTO PARA JUGAR")
 
+    def present_public_verification(self, card, history, bingo, rows, payment) -> None:
+        was_public = self.stack.currentWidget() == self.public_verification
+        self.public_verification.present(card, history, bingo, rows, payment)
+        self._verification_history = tuple(history)
+        self.stack.setCurrentWidget(self.public_verification)
+        self.stack.updateGeometry()
+        if not self.isFullScreen() and not was_public:
+            self.resize(self._public_size)
+
+    def clear_public_verification(self) -> None:
+        if self.stack.currentWidget() == self.public_verification and not self.isFullScreen():
+            self._public_size = self.size()
+        self._verification_history = None
+        self.public_verification.clear()
+        self.stack.setCurrentIndex(0)
+
+    def closeEvent(self, event) -> None:
+        self.clear_public_verification()
+        super().closeEvent(event)
+
     def show_card_verification(self, card, called_numbers) -> None:
-        verifier = CardVerifier(card); called = frozenset(called_numbers); lines = verifier.line_winners(called); bingo = verifier.is_bingo(called); self.game_title.setText(f"VERIFICACIÓN · CARTÓN {card.serial}"); self.number.setText("BINGO" if bingo else ("LÍNEA" if lines else "—")); self.status.setText("★ BINGO ★" if bingo else ("✓ LÍNEA" if lines else "✕ SIN PREMIO"))
+        """Legacy entry: verify geometric conditions without guessing prize amounts."""
+        verifier = CardVerifier(card); called = frozenset(called_numbers)
+        lines = verifier.line_winners(called); bingo = verifier.is_bingo(called)
+        payment = "Premio sin configurar" if bingo or lines else "SIN PREMIO"
+        self.present_public_verification(card, tuple(called_numbers), bingo, lines, payment)
 
 
 class BingoMainWindow(QMainWindow):
@@ -306,6 +350,8 @@ class BingoMainWindow(QMainWindow):
         recent = list(state.last_five[::-1])
         for index, ball in enumerate(self.history_balls): ball.setText(str(recent[index]) if index < len(recent) else "—"); ball.setProperty("tone", "pink" if index % 2 == 0 else "blue"); ball.style().unpolish(ball); ball.style().polish(ball); ball.update()
         for number, button in self._buttons.items(): button.setProperty("called", number in state.drawn_numbers); button.setProperty("current", number == current); button.style().unpolish(button); button.style().polish(button); button.update()
+        if self.tv_window is not None and self.tv_window.isVisible():
+            self.tv_window.update_game(current, state.drawn_numbers)
         self.live_prize_tracker.update(state.drawn_numbers)
         if self.live_prizes_window is not None and self.live_prizes_window.isVisible(): self.live_prizes_window.refresh(state.drawn_numbers)
         self.ball_input.setFocus()

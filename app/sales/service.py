@@ -148,6 +148,18 @@ class SalesService:
             row = db.execute("SELECT 1 FROM sales WHERE serial = ? AND sale_type = 'serie'", (value,)).fetchone()
         return row is not None
 
+    def find_card_sale(self, serial: str, series_id: str) -> Sale | None:
+        """Look up a card or its whole-series sale using the serial primary key."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT serial, sale_type, seller, sold_at FROM sales
+                   WHERE (serial = ? AND sale_type = 'carton')
+                      OR (serial = ? AND sale_type = 'serie')
+                   ORDER BY sold_at DESC LIMIT 1""",
+                (serial, series_id),
+            ).fetchone()
+        return Sale(row["serial"], row["sale_type"], row["seller"], row["sold_at"]) if row else None
+
     def list_sales(self) -> list[Sale]:
         with self._connect() as db:
             rows = db.execute(
