@@ -1,10 +1,11 @@
-"""End-to-end regression: the same persisted serial survives two exported copies and verifies."""
+""""End-to-end regression: the same persisted serial survives two exported copies and verifies."""
 import os
 import re
 from collections import Counter
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSize
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import QApplication, QPushButton
@@ -68,7 +69,7 @@ def test_reopen_print_twice_verify_current_prize(tmp_path, monkeypatch):
     paint_real = generator_window.paint_svg_page
 
     def capture_page(svg, painter):
-        rendered_serials.append(Counter(re.findall(r"\b\d{4}-\d{6}\b", svg)))
+        rendered_serials.append(Counter(re.findall(r"\\b\\d{4}-\\d{6}\\b", svg)))
         paint_real(svg, painter)
 
     monkeypatch.setattr(generator_window, "paint_svg_page", capture_page)
@@ -83,7 +84,8 @@ def test_reopen_print_twice_verify_current_prize(tmp_path, monkeypatch):
         document = QPdfDocument()
         assert document.load(str(destination)) == QPdfDocument.Error.None_
         assert document.pageCount() == 2
-        assert all(not document.render(page).isNull() for page in range(2))
+        # PySide6 6.8 requires an explicit render target size.
+        assert all(not document.render(page, QSize(1191, 1684)).isNull() for page in range(2))
         assert rendered_serials[first_page_index:first_page_index + 2] == expected_pages
         document.close()
         assert reopened._cards == original and db.read_bytes() == before
